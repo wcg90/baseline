@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Baseline</string>
+    <string name="widget_label">Baseline Summary</string>
+    <string name="widget_description">Today\'s recovery score and EWMA weight trend.</string>
+</resources>

@@ -1,0 +1,157 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "bd8256f2d825acee3ce54e78c6f6e8dd",
+    "entities": [
+      {
+        "tableName": "daily_metrics",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dateIso` TEXT NOT NULL, `hrvRmssdMs` REAL, `restingHrBpm` REAL, `sleepMinutes` INTEGER, `sleepStartEpochMs` INTEGER, `sleepEndEpochMs` INTEGER, `steps` INTEGER, `activeCaloriesKcal` REAL, `workoutMinutes` INTEGER, `workoutCount` INTEGER, `weightKg` REAL, `bodyFatPct` REAL, `leanMassKg` REAL, `bpSystolicAvg` REAL, `bpDiastolicAvg` REAL, `bpReadingCount` INTEGER, `bpAmSystolicAvg` REAL, `bpAmDiastolicAvg` REAL, `bpPmSystolicAvg` REAL, `bpPmDiastolicAvg` REAL, `alcoholDrinks` REAL, `nutritionCaloriesKcal` REAL, `recoveryScore` REAL, `strainScore` REAL, `ewmaWeightKg` REAL, `syncedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`dateIso`))",
+        "fields": [
+          {
+            "fieldPath": "dateIso",
+            "columnName": "dateIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hrvRmssdMs",
+            "columnName": "hrvRmssdMs",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "restingHrBpm",
+            "columnName": "restingHrBpm",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "sleepMinutes",
+            "columnName": "sleepMinutes",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sleepStartEpochMs",
+            "columnName": "sleepStartEpochMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sleepEndEpochMs",
+            "columnName": "sleepEndEpochMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "steps",
+            "columnName": "steps",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "activeCaloriesKcal",
+            "columnName": "activeCaloriesKcal",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "workoutMinutes",
+            "columnName": "workoutMinutes",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "workoutCount",
+            "columnName": "workoutCount",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "weightKg",
+            "columnName": "weightKg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bodyFatPct",
+            "columnName": "bodyFatPct",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "leanMassKg",
+            "columnName": "leanMassKg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpSystolicAvg",
+            "columnName": "bpSystolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpDiastolicAvg",
+            "columnName": "bpDiastolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpReadingCount",
+            "columnName": "bpReadingCount",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "bpAmSystolicAvg",
+            "columnName": "bpAmSystolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpAmDiastolicAvg",
+            "columnName": "bpAmDiastolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpPmSystolicAvg",
+            "columnName": "bpPmSystolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpPmDiastolicAvg",
+            "columnName": "bpPmDiastolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "alcoholDrinks",
+            "columnName": "alcoholDrinks",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "nutritionCaloriesKcal",
+            "columnName": "nutritionCaloriesKcal",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "recoveryScore",
+            "columnName": "recoveryScore",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "strainScore",
+            "columnName": "strainScore",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "ewmaWeightKg",
+            "columnName": "ewmaWeightKg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "syncedAtEpochMs",
+            "columnName": "syncedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "dateIso"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bd8256f2d825acee3ce54e78c6f6e8dd')"
+    ]
+  }
+}

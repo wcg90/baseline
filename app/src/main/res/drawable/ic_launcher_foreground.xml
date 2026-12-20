@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle baseline horizon -->
+    <path
+        android:pathData="M24,62 L84,62"
+        android:strokeWidth="2.5"
+        android:strokeColor="#3D5A55"
+        android:strokeLineCap="round" />
+    <!-- Recovery pulse waveform -->
+    <path
+        android:pathData="M24,56 L38,56 L44,44 L51,68 L58,34 L65,58 L71,50 L75,56 L84,56"
+        android:strokeWidth="4.5"
+        android:strokeColor="#2ED4A8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
