@@ -95,28 +95,30 @@ class HealthConnectManager(private val context: Context) {
     }
 
     fun openPermissionsOrSettings(targetContext: Context = context): Boolean {
-        val manageIntent = Intent(ACTION_MANAGE_HEALTH_PERMISSIONS).apply {
-            putExtra(Intent.EXTRA_PACKAGE_NAME, targetContext.packageName)
-            if (targetContext !is Activity) {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-        return try {
-            targetContext.startActivity(manageIntent)
-            true
-        } catch (_: ActivityNotFoundException) {
-            val fallback = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS).apply {
-                if (targetContext !is Activity) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            }
+        val addNewTask = targetContext !is Activity
+        val candidates = listOf(
+            Intent(ACTION_MANAGE_HEALTH_PERMISSIONS).apply {
+                putExtra(Intent.EXTRA_PACKAGE_NAME, targetContext.packageName)
+                if (addNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(ACTION_HEALTH_HOME_SETTINGS).apply {
+                if (addNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS).apply {
+                if (addNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+        for (intent in candidates) {
             try {
-                targetContext.startActivity(fallback)
-                true
+                targetContext.startActivity(intent)
+                return true
             } catch (_: ActivityNotFoundException) {
-                false
+                // Try next fallback intent.
+            } catch (_: SecurityException) {
+                // Try next fallback intent.
             }
         }
+        return false
     }
 
     fun createRequestPermissionsContract() =
@@ -201,59 +203,71 @@ class HealthConnectManager(private val context: Context) {
 
         val accumulators = days.associateWith { MutableDayAccumulator(it) }
 
-        // 1. Sleep (aggregate duration avoids multi-source double-counting; timestamps from records)
+        // 1. Sleep (widen readStart by 12h, group by wake date, aggregate over full session bounds)
         if (PERM_SLEEP in granted) {
             val preferredSleep = prefs.preferredPackageFor(MetricSourceCategory.SLEEP)
             val sleepOriginFilter = originFilter(preferredSleep)
+            val sleepReadStart = SleepAggregationHelper.widenReadStart(rangeStart)
             val sleepRecords = readAllRecords<SleepSessionRecord>(
                 client = client,
-                timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
+                timeRange = TimeRangeFilter.between(sleepReadStart, rangeEnd),
             )
             sleepRecords.forEach { rec ->
                 discovered.getValue(MetricSourceCategory.SLEEP).add(rec.metadata.dataOrigin.packageName)
             }
 
-            // Pick primary sleep session per wake-date for bedtime/wake-time timestamps.
             val filteredSleep = if (preferredSleep != null) {
                 sleepRecords.filter { it.metadata.dataOrigin.packageName == preferredSleep }
             } else {
                 sleepRecords
             }
-            filteredSleep
-                .groupBy { LogicalClock.logicalDate(it.endTime, zoneId, cutoffHour) }
-                .forEach { (date, sessions) ->
-                    val acc = accumulators[date] ?: return@forEach
-                    val primary = sessions.maxByOrNull {
-                        Duration.between(it.startTime, it.endTime).toMinutes()
-                    }
-                    if (primary != null) {
-                        acc.sleepStartEpochMs = primary.startTime.toEpochMilli()
-                        acc.sleepEndEpochMs = primary.endTime.toEpochMilli()
-                    }
+
+            val sessionsByWakeDate = filteredSleep.groupBy {
+                LogicalClock.logicalDate(it.endTime, zoneId, cutoffHour)
+            }
+
+            for ((date, sessions) in sessionsByWakeDate) {
+                val acc = accumulators[date] ?: continue
+                val primary = sessions.maxByOrNull {
+                    Duration.between(it.startTime, it.endTime).toMinutes()
+                }
+                if (primary != null) {
+                    acc.sleepStartEpochMs = primary.startTime.toEpochMilli()
+                    acc.sleepEndEpochMs = primary.endTime.toEpochMilli()
                 }
 
-            // Use SLEEP_DURATION_TOTAL aggregation per logical day window.
-            for (day in days) {
-                val (dayStart, dayEnd) = LogicalClock.logicalDayWindow(day, zoneId, cutoffHour)
+                val sessionSpans = sessions.map { rec ->
+                    SleepSessionSpan(
+                        startTime = rec.startTime,
+                        endTime = rec.endTime,
+                        stages = rec.stages.map { stage ->
+                            SleepStageSpan(
+                                startTime = stage.startTime,
+                                endTime = stage.endTime,
+                                stageType = stage.stage,
+                            )
+                        },
+                    )
+                }
+
+                val aggWindow = SleepAggregationHelper.aggregateWindow(sessionSpans) ?: continue
                 val aggregatedMinutes = runCatching {
                     val agg = client.aggregate(
                         AggregateRequest(
                             metrics = setOf(SleepSessionRecord.SLEEP_DURATION_TOTAL),
-                            timeRangeFilter = TimeRangeFilter.between(dayStart, dayEnd),
+                            timeRangeFilter = TimeRangeFilter.between(aggWindow.first, aggWindow.second),
                             dataOriginFilter = sleepOriginFilter,
                         ),
                     )
                     agg[SleepSessionRecord.SLEEP_DURATION_TOTAL]?.toMinutes()?.toInt()?.takeIf { it > 0 }
                 }.getOrNull()
+
                 if (aggregatedMinutes != null) {
-                    accumulators[day]?.sleepMinutes = aggregatedMinutes
+                    acc.sleepMinutes = aggregatedMinutes
                 } else {
-                    val fallbackMinutes = filteredSleep
-                        .filter { LogicalClock.logicalDate(it.endTime, zoneId, cutoffHour) == day }
-                        .maxOfOrNull { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }
-                        ?.takeIf { it > 0 }
+                    val fallbackMinutes = SleepAggregationHelper.fallbackDurationMinutes(sessionSpans)
                     if (fallbackMinutes != null) {
-                        accumulators[day]?.sleepMinutes = fallbackMinutes
+                        acc.sleepMinutes = fallbackMinutes
                     }
                 }
             }
@@ -658,6 +672,8 @@ class HealthConnectManager(private val context: Context) {
         const val READ_ALCOHOL_PERMISSION = "android.permission.health.READ_ALCOHOL_CONSUMPTION"
         private const val ACTION_MANAGE_HEALTH_PERMISSIONS =
             "android.health.connect.action.MANAGE_HEALTH_PERMISSIONS"
+        private const val ACTION_HEALTH_HOME_SETTINGS =
+            "android.health.connect.action.HEALTH_HOME_SETTINGS"
         private const val PAGE_SIZE = 500
         private const val MAX_PAGES = 40
 
