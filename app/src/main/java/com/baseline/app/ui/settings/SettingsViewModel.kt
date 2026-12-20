@@ -1,15 +1,20 @@
 package com.baseline.app.ui.settings
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.baseline.app.data.bridge.BridgeImportResult
+import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.health.HealthConnectStatus
 import com.baseline.app.data.preferences.BaselinePreferences
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
+import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.data.repository.BaselineRepository
+import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.notifications.MorningBriefNotificationHelper
 import com.baseline.app.notifications.MorningBriefScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +22,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class BridgeUiState(
+    val busySource: ExternalSource? = null,
+    val errors: Map<ExternalSource, String> = emptyMap(),
+    val messages: Map<ExternalSource, String> = emptyMap(),
+)
 
 data class SettingsUiState(
     val preferences: BaselinePreferences = BaselinePreferences(),
@@ -25,20 +37,24 @@ data class SettingsUiState(
     val hasNotificationPermission: Boolean = true,
     val isSyncing: Boolean = false,
     val statusMessage: String? = null,
+    val bridge: BridgeUiState = BridgeUiState(),
+    val regimenHabits: List<HabitInfo> = emptyList(),
 )
 
 class SettingsViewModel(
     private val repository: BaselineRepository,
     private val preferencesRepository: BaselinePreferencesRepository,
     private val healthConnectManager: HealthConnectManager,
+    private val externalBridgeRepository: ExternalBridgeRepository,
 ) : ViewModel() {
     private val hcStatus = MutableStateFlow(
         HealthConnectStatus(HealthConnectAvailability.UNAVAILABLE),
     )
     private val hasNotifPerm = MutableStateFlow(true)
     private val statusMessage = MutableStateFlow<String?>(null)
+    private val bridgeState = MutableStateFlow(BridgeUiState())
 
-    val uiState: StateFlow<SettingsUiState> = combine(
+    private val coreFlow = combine(
         preferencesRepository.preferencesFlow,
         hcStatus,
         hasNotifPerm,
@@ -51,6 +67,17 @@ class SettingsViewModel(
             hasNotificationPermission = notifPerm,
             isSyncing = sync.isSyncing,
             statusMessage = msg ?: sync.lastError,
+        )
+    }
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        coreFlow,
+        bridgeState,
+        externalBridgeRepository.habitMetaFlow,
+    ) { core, bridge, habits ->
+        core.copy(
+            bridge = bridge,
+            regimenHabits = habits.filter { !it.isArchived },
         )
     }.stateIn(
         scope = viewModelScope,
@@ -117,6 +144,93 @@ class SettingsViewModel(
             } else {
                 "Grant Health Connect permissions before syncing."
             }
+        }
+    }
+
+    fun linkExternalBackup(source: ExternalSource, uri: Uri) {
+        viewModelScope.launch {
+            bridgeState.update {
+                it.copy(
+                    busySource = source,
+                    errors = it.errors - source,
+                    messages = it.messages - source,
+                )
+            }
+            when (val result = externalBridgeRepository.linkAndImport(source, uri)) {
+                is BridgeImportResult.Success -> {
+                    val unit = if (source == ExternalSource.VALENCE) "days" else "habits"
+                    bridgeState.update {
+                        it.copy(
+                            busySource = null,
+                            messages = it.messages + (source to "Imported ${result.count} $unit."),
+                        )
+                    }
+                }
+                is BridgeImportResult.Error -> {
+                    bridgeState.update {
+                        it.copy(
+                            busySource = null,
+                            errors = it.errors + (source to result.message),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshExternalSource(source: ExternalSource) {
+        viewModelScope.launch {
+            bridgeState.update {
+                it.copy(
+                    busySource = source,
+                    errors = it.errors - source,
+                    messages = it.messages - source,
+                )
+            }
+            when (val result = externalBridgeRepository.refreshSource(source, force = true)) {
+                is BridgeImportResult.Success -> {
+                    val unit = if (source == ExternalSource.VALENCE) "days" else "habits"
+                    bridgeState.update {
+                        it.copy(
+                            busySource = null,
+                            messages = it.messages + (source to "Refreshed (${result.count} $unit)."),
+                        )
+                    }
+                }
+                is BridgeImportResult.Error -> {
+                    bridgeState.update {
+                        it.copy(
+                            busySource = null,
+                            errors = it.errors + (source to result.message),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun disconnectExternalSource(source: ExternalSource) {
+        viewModelScope.launch {
+            bridgeState.update {
+                it.copy(
+                    busySource = source,
+                    errors = it.errors - source,
+                    messages = it.messages - source,
+                )
+            }
+            externalBridgeRepository.disconnect(source)
+            bridgeState.update {
+                it.copy(
+                    busySource = null,
+                    messages = it.messages + (source to "${source.label} disconnected."),
+                )
+            }
+        }
+    }
+
+    fun setHabitHidden(habitId: Long, hidden: Boolean) {
+        viewModelScope.launch {
+            externalBridgeRepository.setHabitHidden(habitId, hidden)
         }
     }
 }

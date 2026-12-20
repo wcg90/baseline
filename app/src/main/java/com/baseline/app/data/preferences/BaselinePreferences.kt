@@ -12,6 +12,11 @@ enum class MetricSourceCategory(val label: String) {
     STEPS("Steps"),
 }
 
+enum class ExternalSource(val label: String, val fileHint: String) {
+    VALENCE("Valence", "valence_backup.json"),
+    REGIMEN("Regimen", "Regimen auto-backup JSON"),
+}
+
 data class BaselinePreferences(
     /** Empty string or absent key means Auto / Aggregate. */
     val sourcePriorities: Map<MetricSourceCategory, String> = emptyMap(),
@@ -25,7 +30,37 @@ data class BaselinePreferences(
     val morningBriefWindowStartHour: Int = 7,
     val morningBriefWindowEndHour: Int = 11,
     val lastBriefSentDateIso: String? = null,
+    val valenceBackupUri: String? = null,
+    val valenceDisplayName: String? = null,
+    val valenceLastImportedExportMs: Long? = null,
+    val valencePermissionLost: Boolean = false,
+    val regimenBackupUri: String? = null,
+    val regimenDisplayName: String? = null,
+    val regimenLastImportedExportMs: Long? = null,
+    val regimenPermissionLost: Boolean = false,
 ) {
+    fun uriFor(source: ExternalSource): String? = when (source) {
+        ExternalSource.VALENCE -> valenceBackupUri
+        ExternalSource.REGIMEN -> regimenBackupUri
+    }
+
+    fun isLinked(source: ExternalSource): Boolean = !uriFor(source).isNullOrBlank()
+
+    fun displayNameFor(source: ExternalSource): String? = when (source) {
+        ExternalSource.VALENCE -> valenceDisplayName
+        ExternalSource.REGIMEN -> regimenDisplayName
+    }
+
+    fun lastImportedFor(source: ExternalSource): Long? = when (source) {
+        ExternalSource.VALENCE -> valenceLastImportedExportMs
+        ExternalSource.REGIMEN -> regimenLastImportedExportMs
+    }
+
+    fun permissionLostFor(source: ExternalSource): Boolean = when (source) {
+        ExternalSource.VALENCE -> valencePermissionLost
+        ExternalSource.REGIMEN -> regimenPermissionLost
+    }
+
     fun preferredPackageFor(category: MetricSourceCategory): String? {
         return sourcePriorities[category]?.takeIf { it.isNotBlank() }
     }

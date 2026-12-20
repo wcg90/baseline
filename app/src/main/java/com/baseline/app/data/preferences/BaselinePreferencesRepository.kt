@@ -51,6 +51,14 @@ class BaselinePreferencesRepository(private val context: Context) {
             morningBriefWindowStartHour = prefs[KEY_MORNING_BRIEF_START_HOUR] ?: 7,
             morningBriefWindowEndHour = prefs[KEY_MORNING_BRIEF_END_HOUR] ?: 11,
             lastBriefSentDateIso = prefs[KEY_LAST_BRIEF_SENT_DATE_ISO],
+            valenceBackupUri = prefs[extUriKey(ExternalSource.VALENCE)],
+            valenceDisplayName = prefs[extNameKey(ExternalSource.VALENCE)],
+            valenceLastImportedExportMs = prefs[extImportedKey(ExternalSource.VALENCE)],
+            valencePermissionLost = prefs[extLostKey(ExternalSource.VALENCE)] ?: false,
+            regimenBackupUri = prefs[extUriKey(ExternalSource.REGIMEN)],
+            regimenDisplayName = prefs[extNameKey(ExternalSource.REGIMEN)],
+            regimenLastImportedExportMs = prefs[extImportedKey(ExternalSource.REGIMEN)],
+            regimenPermissionLost = prefs[extLostKey(ExternalSource.REGIMEN)] ?: false,
         )
     }
 
@@ -118,6 +126,49 @@ class BaselinePreferencesRepository(private val context: Context) {
             prefs[KEY_LAST_BRIEF_SENT_DATE_ISO] = dateIso
         }
     }
+
+    suspend fun linkExternalSource(source: ExternalSource, uri: String, displayName: String?) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[extUriKey(source)] = uri
+            if (displayName.isNullOrBlank()) prefs.remove(extNameKey(source)) else prefs[extNameKey(source)] = displayName
+            prefs.remove(extImportedKey(source))
+            prefs[extLostKey(source)] = false
+        }
+    }
+
+    suspend fun clearExternalSource(source: ExternalSource) {
+        context.baselineDataStore.edit { prefs ->
+            prefs.remove(extUriKey(source))
+            prefs.remove(extNameKey(source))
+            prefs.remove(extImportedKey(source))
+            prefs.remove(extLostKey(source))
+        }
+    }
+
+    suspend fun markExternalImported(source: ExternalSource, exportMs: Long) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[extImportedKey(source)] = exportMs
+            prefs[extLostKey(source)] = false
+        }
+    }
+
+    suspend fun setExternalPermissionLost(source: ExternalSource, lost: Boolean) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[extLostKey(source)] = lost
+        }
+    }
+
+    private fun extUriKey(source: ExternalSource) =
+        stringPreferencesKey("${source.name.lowercase()}_backup_uri")
+
+    private fun extNameKey(source: ExternalSource) =
+        stringPreferencesKey("${source.name.lowercase()}_display_name")
+
+    private fun extImportedKey(source: ExternalSource) =
+        longPreferencesKey("${source.name.lowercase()}_last_imported_export_ms")
+
+    private fun extLostKey(source: ExternalSource) =
+        booleanPreferencesKey("${source.name.lowercase()}_permission_lost")
 
     companion object {
         private val KEY_SLEEP_TARGET_MINUTES = intPreferencesKey("sleep_target_minutes")

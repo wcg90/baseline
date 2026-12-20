@@ -22,11 +22,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalIconButton
@@ -35,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
@@ -56,9 +62,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.HealthConnectManager
+import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.preferences.KnownHealthSources
 import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.domain.UnitConverter
+import com.baseline.app.ui.theme.RecoveryModerate
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -75,6 +83,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var editingCategory by remember { mutableStateOf<MetricSourceCategory?>(null) }
+    var showHabitsDialog by remember { mutableStateOf(false) }
 
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract(),
@@ -87,6 +96,19 @@ fun SettingsScreen(
         contract = ActivityResultContracts.RequestPermission(),
     ) {
         viewModel.refreshStatus(context)
+    }
+
+    // Two independent read-only OpenDocument pickers (works with local storage and Google Drive)
+    val valencePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.linkExternalBackup(ExternalSource.VALENCE, uri)
+    }
+
+    val regimenPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.linkExternalBackup(ExternalSource.REGIMEN, uri)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -160,6 +182,80 @@ fun SettingsScreen(
                             ) {
                                 Text("Grant")
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Connected Apps (Read-Only SAF Bridge)
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Link,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text("Connected Apps (Read-Only)", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Link Valence or Regimen auto-backup JSON files via SAF (local or Google Drive).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    ExternalSourceRow(
+                        source = ExternalSource.VALENCE,
+                        linked = state.preferences.isLinked(ExternalSource.VALENCE),
+                        displayName = state.preferences.displayNameFor(ExternalSource.VALENCE),
+                        lastImportedMs = state.preferences.lastImportedFor(ExternalSource.VALENCE),
+                        permissionLost = state.preferences.permissionLostFor(ExternalSource.VALENCE),
+                        isBusy = state.bridge.busySource == ExternalSource.VALENCE,
+                        errorMessage = state.bridge.errors[ExternalSource.VALENCE],
+                        statusMessage = state.bridge.messages[ExternalSource.VALENCE],
+                        onPickFile = { valencePicker.launch(arrayOf("application/json", "*/*")) },
+                        onRefresh = { viewModel.refreshExternalSource(ExternalSource.VALENCE) },
+                        onDisconnect = { viewModel.disconnectExternalSource(ExternalSource.VALENCE) },
+                    )
+
+                    HorizontalDivider()
+
+                    ExternalSourceRow(
+                        source = ExternalSource.REGIMEN,
+                        linked = state.preferences.isLinked(ExternalSource.REGIMEN),
+                        displayName = state.preferences.displayNameFor(ExternalSource.REGIMEN),
+                        lastImportedMs = state.preferences.lastImportedFor(ExternalSource.REGIMEN),
+                        permissionLost = state.preferences.permissionLostFor(ExternalSource.REGIMEN),
+                        isBusy = state.bridge.busySource == ExternalSource.REGIMEN,
+                        errorMessage = state.bridge.errors[ExternalSource.REGIMEN],
+                        statusMessage = state.bridge.messages[ExternalSource.REGIMEN],
+                        onPickFile = { regimenPicker.launch(arrayOf("application/json", "*/*")) },
+                        onRefresh = { viewModel.refreshExternalSource(ExternalSource.REGIMEN) },
+                        onDisconnect = { viewModel.disconnectExternalSource(ExternalSource.REGIMEN) },
+                    )
+
+                    if (state.preferences.isLinked(ExternalSource.REGIMEN) && state.regimenHabits.isNotEmpty()) {
+                        val hiddenCount = state.regimenHabits.count { it.hiddenInImpacts }
+                        TextButton(onClick = { showHabitsDialog = true }) {
+                            Text(
+                                if (hiddenCount > 0) {
+                                    "Manage Habits in Impacts ($hiddenCount hidden)"
+                                } else {
+                                    "Manage Habits in Impacts"
+                                },
+                            )
                         }
                     }
                 }
@@ -375,7 +471,7 @@ fun SettingsScreen(
             }
         }
 
-        // Targets & Logical-Day Cutoff (using clean steppers)
+        // Targets & Logical-Day Cutoff
         item {
             ElevatedCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -552,6 +648,159 @@ fun SettingsScreen(
                 }
             },
         )
+    }
+
+    if (showHabitsDialog) {
+        AlertDialog(
+            onDismissRequest = { showHabitsDialog = false },
+            title = { Text("Habits in Impacts") },
+            text = {
+                Column {
+                    state.regimenHabits.forEach { habit ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.setHabitHidden(habit.habitId, !habit.hiddenInImpacts) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = !habit.hiddenInImpacts,
+                                onCheckedChange = { visible ->
+                                    viewModel.setHabitHidden(habit.habitId, !visible)
+                                },
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(habit.name, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHabitsDialog = false }) { Text("Done") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ExternalSourceRow(
+    source: ExternalSource,
+    linked: Boolean,
+    displayName: String?,
+    lastImportedMs: Long?,
+    permissionLost: Boolean,
+    isBusy: Boolean,
+    errorMessage: String?,
+    statusMessage: String?,
+    onPickFile: () -> Unit,
+    onRefresh: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(source.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                val subtitle = when {
+                    permissionLost -> "Access revoked — please re-link file"
+                    linked -> {
+                        val file = displayName ?: source.fileHint
+                        val ts = lastImportedMs?.let {
+                            " · ${
+                                Instant.ofEpochMilli(it)
+                                    .atZone(ZoneId.systemDefault())
+                                    .format(syncTimestampFmt)
+                            }"
+                        }.orEmpty()
+                        "$file$ts"
+                    }
+                    else -> "Not linked (${source.fileHint})"
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (permissionLost) RecoveryModerate else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (isBusy) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else if (permissionLost) {
+                Icon(
+                    imageVector = Icons.Outlined.WarningAmber,
+                    contentDescription = "Re-link required",
+                    tint = RecoveryModerate,
+                )
+            } else if (linked) {
+                Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = "Linked",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+
+        if (errorMessage != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        } else if (statusMessage != null) {
+            Text(
+                text = statusMessage,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!linked || permissionLost) {
+                OutlinedButton(
+                    onClick = onPickFile,
+                    enabled = !isBusy,
+                ) {
+                    Text(if (permissionLost) "Re-link file" else "Link JSON")
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onRefresh,
+                    enabled = !isBusy,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Refresh Now")
+                }
+                TextButton(
+                    onClick = onPickFile,
+                    enabled = !isBusy,
+                ) {
+                    Text("Change")
+                }
+            }
+            if (linked) {
+                TextButton(
+                    onClick = onDisconnect,
+                    enabled = !isBusy,
+                ) {
+                    Text("Disconnect", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
     }
 }
 

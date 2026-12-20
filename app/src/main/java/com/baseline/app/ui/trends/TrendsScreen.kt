@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,8 +41,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.baseline.app.domain.UnitConverter
+import com.baseline.app.domain.model.AhaBloodPressureZone
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.scoring.BpTwoWindowSummary
+import com.baseline.app.domain.scoring.BpWindowSummary
 import com.baseline.app.ui.theme.BodyFatAmber
+import com.baseline.app.ui.theme.BpCrisis
+import com.baseline.app.ui.theme.BpElevated
 import com.baseline.app.ui.theme.BpNormal
 import com.baseline.app.ui.theme.BpStage1
 import com.baseline.app.ui.theme.BpStage2
@@ -120,6 +126,7 @@ fun TrendsScreen(
             item {
                 BloodPressureChartCard(
                     days = state.days,
+                    bpSummary = state.bpSummary,
                     showAmPmSplit = state.showBpAmPmSplit,
                     onToggleAmPm = viewModel::toggleBpAmPmSplit,
                 )
@@ -362,6 +369,7 @@ private fun RecoveryHrvRhrChartCard(days: List<DailyMetricSnapshot>) {
 @Composable
 private fun BloodPressureChartCard(
     days: List<DailyMetricSnapshot>,
+    bpSummary: BpTwoWindowSummary,
     showAmPmSplit: Boolean,
     onToggleAmPm: () -> Unit,
 ) {
@@ -397,6 +405,15 @@ private fun BloodPressureChartCard(
                     onClick = onToggleAmPm,
                     label = { Text("AM / PM") },
                 )
+            }
+
+            // 7D vs 30D AHA Summary Pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BpAhaSummaryPill(summary = bpSummary.window7d, modifier = Modifier.weight(1f))
+                BpAhaSummaryPill(summary = bpSummary.window30d, modifier = Modifier.weight(1f))
             }
 
             Canvas(
@@ -550,6 +567,40 @@ private fun AxisLabelsRow(days: List<DailyMetricSnapshot>) {
         Text(first, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(mid, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(last, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun BpAhaSummaryPill(
+    summary: BpWindowSummary,
+    modifier: Modifier = Modifier,
+) {
+    val zoneColor = when (summary.zone) {
+        AhaBloodPressureZone.NORMAL -> BpNormal
+        AhaBloodPressureZone.ELEVATED -> BpElevated
+        AhaBloodPressureZone.STAGE_1 -> BpStage1
+        AhaBloodPressureZone.STAGE_2 -> BpStage2
+        AhaBloodPressureZone.CRISIS -> BpCrisis
+        null -> MaterialTheme.colorScheme.outline
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = zoneColor.copy(alpha = 0.14f),
+    ) {
+        val text = if (summary.avgSystolic != null && summary.avgDiastolic != null && summary.zone != null) {
+            "${summary.windowDays}D: ${summary.avgSystolic.roundToInt()}/${summary.avgDiastolic.roundToInt()} · ${summary.zone.label} (n=${summary.readingCount})"
+        } else {
+            "${summary.windowDays}D: —"
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = zoneColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }
 

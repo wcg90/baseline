@@ -3,6 +3,7 @@ package com.baseline.app.di
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.local.BaselineDatabase
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
@@ -29,11 +30,22 @@ class AppContainer(context: Context) {
         HealthConnectManager(appContext)
     }
 
+    val externalBridgeRepository: ExternalBridgeRepository by lazy {
+        ExternalBridgeRepository(
+            context = appContext,
+            database = database,
+            preferencesRepository = preferencesRepository,
+        )
+    }
+
     val baselineRepository: BaselineRepository by lazy {
         BaselineRepository(
             database = database,
             preferencesRepository = preferencesRepository,
             healthConnectManager = healthConnectManager,
+            onRefreshExternalBridge = {
+                runCatching { externalBridgeRepository.refreshIfChanged(force = false) }
+            },
             onSyncCompleted = {
                 runCatching { BaselineWidgetUpdater.refreshAll(appContext) }
                 runCatching {
@@ -63,13 +75,18 @@ class AppContainer(context: Context) {
                         TrendsViewModel(repository = baselineRepository) as T
                     }
                     modelClass.isAssignableFrom(ImpactsViewModel::class.java) -> {
-                        ImpactsViewModel(repository = baselineRepository) as T
+                        ImpactsViewModel(
+                            repository = baselineRepository,
+                            externalBridgeRepository = externalBridgeRepository,
+                            preferencesRepository = preferencesRepository,
+                        ) as T
                     }
                     modelClass.isAssignableFrom(SettingsViewModel::class.java) -> {
                         SettingsViewModel(
                             repository = baselineRepository,
                             preferencesRepository = preferencesRepository,
                             healthConnectManager = healthConnectManager,
+                            externalBridgeRepository = externalBridgeRepository,
                         ) as T
                     }
                     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

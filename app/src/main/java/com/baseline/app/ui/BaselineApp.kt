@@ -44,12 +44,16 @@ import com.baseline.app.ui.impacts.ImpactsViewModel
 import com.baseline.app.ui.navigation.AppDestination
 import com.baseline.app.ui.settings.SettingsScreen
 import com.baseline.app.ui.settings.SettingsViewModel
+import com.baseline.app.ui.share.ExternalCsvContext
 import com.baseline.app.ui.share.GeminiExportBottomSheet
 import com.baseline.app.ui.today.TodayScreen
 import com.baseline.app.ui.today.TodayViewModel
 import com.baseline.app.ui.trends.TrendsScreen
 import com.baseline.app.ui.trends.TrendsViewModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -62,6 +66,7 @@ fun BaselineApp(container: AppContainer) {
 
     var showGeminiSheet by remember { mutableStateOf(false) }
     var geminiExportDays by remember { mutableStateOf<List<DailyMetricSnapshot>>(emptyList()) }
+    var geminiExternalContext by remember { mutableStateOf(ExternalCsvContext()) }
 
     val enterEffectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val exitEffectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
@@ -95,7 +100,43 @@ fun BaselineApp(container: AppContainer) {
                         IconButton(
                             onClick = {
                                 scope.launch {
-                                    geminiExportDays = container.baselineRepository.getAllDays()
+                                    val prefs = container.preferencesRepository.preferencesFlow.first()
+                                    val days = container.baselineRepository.getAllDays()
+                                    val valenceLinked = prefs.isLinked(
+                                        com.baseline.app.data.preferences.ExternalSource.VALENCE,
+                                    )
+                                    val regimenLinked = prefs.isLinked(
+                                        com.baseline.app.data.preferences.ExternalSource.REGIMEN,
+                                    )
+                                    val moodsByDate = if (valenceLinked) {
+                                        container.externalBridgeRepository.getAllMood()
+                                            .associateBy { it.dateIso }
+                                    } else {
+                                        emptyMap()
+                                    }
+                                    val habits = if (regimenLinked) {
+                                        container.externalBridgeRepository.getAllHabitMeta()
+                                    } else {
+                                        emptyList()
+                                    }
+                                    val habitLogsByDate = if (regimenLinked) {
+                                        container.externalBridgeRepository.getAllHabitDaily()
+                                            .groupBy { it.dateIso }
+                                    } else {
+                                        emptyMap()
+                                    }
+                                    val exportDate = prefs.regimenLastImportedExportMs?.let {
+                                        Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
+                                    }
+                                    geminiExportDays = days
+                                    geminiExternalContext = ExternalCsvContext(
+                                        valenceLinked = valenceLinked,
+                                        moodsByDate = moodsByDate,
+                                        regimenLinked = regimenLinked,
+                                        habits = habits,
+                                        habitLogsByDate = habitLogsByDate,
+                                        regimenExportDate = exportDate,
+                                    )
                                     showGeminiSheet = true
                                 }
                             },
@@ -197,6 +238,7 @@ fun BaselineApp(container: AppContainer) {
     if (showGeminiSheet) {
         GeminiExportBottomSheet(
             allDays = geminiExportDays,
+            externalContext = geminiExternalContext,
             onDismiss = { showGeminiSheet = false },
         )
     }

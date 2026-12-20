@@ -1,0 +1,308 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "f56a13e6b1cc7a85575007f33a7a9817",
+    "entities": [
+      {
+        "tableName": "daily_metrics",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dateIso` TEXT NOT NULL, `hrvRmssdMs` REAL, `restingHrBpm` REAL, `sleepMinutes` INTEGER, `sleepStartEpochMs` INTEGER, `sleepEndEpochMs` INTEGER, `steps` INTEGER, `activeCaloriesKcal` REAL, `workoutMinutes` INTEGER, `workoutCount` INTEGER, `weightKg` REAL, `bodyFatPct` REAL, `leanMassKg` REAL, `bpSystolicAvg` REAL, `bpDiastolicAvg` REAL, `bpReadingCount` INTEGER, `bpAmSystolicAvg` REAL, `bpAmDiastolicAvg` REAL, `bpPmSystolicAvg` REAL, `bpPmDiastolicAvg` REAL, `alcoholDrinks` REAL, `nutritionCaloriesKcal` REAL, `recoveryScore` REAL, `strainScore` REAL, `ewmaWeightKg` REAL, `syncedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`dateIso`))",
+        "fields": [
+          {
+            "fieldPath": "dateIso",
+            "columnName": "dateIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hrvRmssdMs",
+            "columnName": "hrvRmssdMs",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "restingHrBpm",
+            "columnName": "restingHrBpm",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "sleepMinutes",
+            "columnName": "sleepMinutes",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sleepStartEpochMs",
+            "columnName": "sleepStartEpochMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sleepEndEpochMs",
+            "columnName": "sleepEndEpochMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "steps",
+            "columnName": "steps",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "activeCaloriesKcal",
+            "columnName": "activeCaloriesKcal",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "workoutMinutes",
+            "columnName": "workoutMinutes",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "workoutCount",
+            "columnName": "workoutCount",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "weightKg",
+            "columnName": "weightKg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bodyFatPct",
+            "columnName": "bodyFatPct",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "leanMassKg",
+            "columnName": "leanMassKg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpSystolicAvg",
+            "columnName": "bpSystolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpDiastolicAvg",
+            "columnName": "bpDiastolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpReadingCount",
+            "columnName": "bpReadingCount",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "bpAmSystolicAvg",
+            "columnName": "bpAmSystolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpAmDiastolicAvg",
+            "columnName": "bpAmDiastolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpPmSystolicAvg",
+            "columnName": "bpPmSystolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bpPmDiastolicAvg",
+            "columnName": "bpPmDiastolicAvg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "alcoholDrinks",
+            "columnName": "alcoholDrinks",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "nutritionCaloriesKcal",
+            "columnName": "nutritionCaloriesKcal",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "recoveryScore",
+            "columnName": "recoveryScore",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "strainScore",
+            "columnName": "strainScore",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "ewmaWeightKg",
+            "columnName": "ewmaWeightKg",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "syncedAtEpochMs",
+            "columnName": "syncedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "dateIso"
+          ]
+        }
+      },
+      {
+        "tableName": "external_mood_daily",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dateIso` TEXT NOT NULL, `avgPleasantness` REAL NOT NULL, `avgEnergy` REAL NOT NULL, `checkInCount` INTEGER NOT NULL, `dominantQuadrant` TEXT NOT NULL, `lowPleasantnessCount` INTEGER NOT NULL, `sourceExportedAtMs` INTEGER NOT NULL, PRIMARY KEY(`dateIso`))",
+        "fields": [
+          {
+            "fieldPath": "dateIso",
+            "columnName": "dateIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avgPleasantness",
+            "columnName": "avgPleasantness",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avgEnergy",
+            "columnName": "avgEnergy",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "checkInCount",
+            "columnName": "checkInCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dominantQuadrant",
+            "columnName": "dominantQuadrant",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lowPleasantnessCount",
+            "columnName": "lowPleasantnessCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceExportedAtMs",
+            "columnName": "sourceExportedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "dateIso"
+          ]
+        }
+      },
+      {
+        "tableName": "external_habit_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`habitId` INTEGER NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL, `frequencyType` TEXT NOT NULL, `isArchived` INTEGER NOT NULL, `earliestLoggedDateIso` TEXT, `sourceExportedAtMs` INTEGER NOT NULL, `hiddenInImpacts` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`habitId`))",
+        "fields": [
+          {
+            "fieldPath": "habitId",
+            "columnName": "habitId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "type",
+            "columnName": "type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "frequencyType",
+            "columnName": "frequencyType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isArchived",
+            "columnName": "isArchived",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "earliestLoggedDateIso",
+            "columnName": "earliestLoggedDateIso",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sourceExportedAtMs",
+            "columnName": "sourceExportedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hiddenInImpacts",
+            "columnName": "hiddenInImpacts",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "habitId"
+          ]
+        }
+      },
+      {
+        "tableName": "external_habit_daily",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`habitId` INTEGER NOT NULL, `dateIso` TEXT NOT NULL, `completed` INTEGER NOT NULL, `value` REAL NOT NULL, PRIMARY KEY(`habitId`, `dateIso`))",
+        "fields": [
+          {
+            "fieldPath": "habitId",
+            "columnName": "habitId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateIso",
+            "columnName": "dateIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "completed",
+            "columnName": "completed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "value",
+            "columnName": "value",
+            "affinity": "REAL",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "habitId",
+            "dateIso"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f56a13e6b1cc7a85575007f33a7a9817')"
+    ]
+  }
+}

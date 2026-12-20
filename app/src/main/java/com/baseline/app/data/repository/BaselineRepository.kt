@@ -32,6 +32,7 @@ class BaselineRepository(
     private val preferencesRepository: BaselinePreferencesRepository,
     private val healthConnectManager: HealthConnectManager,
     private val onSyncCompleted: suspend () -> Unit = {},
+    private val onRefreshExternalBridge: suspend () -> Unit = {},
 ) {
     private val dao = database.dailyMetricDao()
     private val syncMutex = Mutex()
@@ -54,6 +55,7 @@ class BaselineRepository(
             val prefs = preferencesRepository.preferencesFlow.first()
             val status = healthConnectManager.getStatus()
             if (!status.anyGranted) {
+                runCatching { onRefreshExternalBridge() }
                 _syncState.value = SyncState(isSyncing = false, lastSyncedDays = 0)
                 return@withLock false
             }
@@ -109,6 +111,7 @@ class BaselineRepository(
                 lastSyncedDays = result.snapshotsByDate.size,
                 lastError = null,
             )
+            runCatching { onRefreshExternalBridge() }
             runCatching { onSyncCompleted() }
             true
         } catch (t: Throwable) {

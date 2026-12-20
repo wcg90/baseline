@@ -1,7 +1,10 @@
 package com.baseline.app.domain
 
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.HabitInfo
+import com.baseline.app.domain.model.HabitLogDay
 import com.baseline.app.domain.model.ImpactCategory
+import com.baseline.app.domain.model.MoodDaySnapshot
 import com.baseline.app.domain.scoring.ImpactsCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -243,5 +246,162 @@ class ImpactsCalculatorTest {
         assertNull(b12.avgHrv)
         assertNull(b12.deltaRecovery)
         assertNotNull(b12.label)
+    }
+
+    @Test
+    fun moodNextDay_correlatesPleasantVsUnpleasantOnDayDPlusOne() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = (0..10).map { i ->
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                recoveryScore = if (i in 1..5) 82.0 else 50.0,
+                hrvRmssdMs = if (i in 1..5) 72.0 else 52.0,
+                restingHrBpm = if (i in 1..5) 53.0 else 59.0,
+                sleepMinutes = if (i in 1..5) 460 else 400,
+            )
+        }
+        val moods = (0..9).map { i ->
+            MoodDaySnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                avgPleasantness = if (i in 0..4) 4.8 else 2.5,
+                avgEnergy = 3.5,
+                checkInCount = 2,
+                dominantQuadrant = if (i in 0..4) "HIGH_PLEASANT" else "LOW_UNPLEASANT",
+                lowPleasantnessCount = if (i in 0..4) 0 else 2,
+            )
+        }
+        val group = ImpactsCalculator.analyzeMoodNextDay(days, moods)
+        val pleasant = group.buckets.first { it.id == "mood_pleasant" }
+        val unpleasant = group.buckets.first { it.id == "mood_unpleasant" }
+        assertTrue(pleasant.isReady && unpleasant.isReady)
+        assertEquals(82.0, pleasant.avgRecovery!!, 0.01)
+        assertEquals(50.0, unpleasant.avgRecovery!!, 0.01)
+        assertEquals(-32.0, unpleasant.deltaRecovery!!, 0.01)
+        assertEquals(-20.0, unpleasant.deltaHrv!!, 0.01)
+    }
+
+    @Test
+    fun sameDayRecoveryToMood_comparesHighVsLowRecoveryOnSameDay() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = (0 until 10).map { i ->
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                recoveryScore = if (i < 5) 78.0 else 42.0,
+            )
+        }
+        val moods = (0 until 10).map { i ->
+            MoodDaySnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                avgPleasantness = if (i < 5) 5.0 else 3.0,
+                avgEnergy = if (i < 5) 4.5 else 2.5,
+                checkInCount = 1,
+                dominantQuadrant = "HIGH_PLEASANT",
+                lowPleasantnessCount = 0,
+            )
+        }
+        val analysis = ImpactsCalculator.analyzeSameDayRecoveryToMood(days, moods)
+        val high = analysis.buckets.first { it.id == "rec_high" }
+        val low = analysis.buckets.first { it.id == "rec_low" }
+        assertTrue(high.isReady && low.isReady)
+        assertEquals(-2.0, low.deltaPleasantness!!, 0.01)
+        assertEquals(-2.0, low.deltaEnergy!!, 0.01)
+    }
+
+    @Test
+    fun habitsNextDay_enforcesPreStartGuardAndTwoSidedContrastGuardrail() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = (0..15).map { i ->
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                recoveryScore = if (i % 2 == 0) 80.0 else 60.0,
+                hrvRmssdMs = if (i % 2 == 0) 70.0 else 55.0,
+                restingHrBpm = if (i % 2 == 0) 53.0 else 58.0,
+                sleepMinutes = 450,
+            )
+        }
+        val habits = listOf(
+            // Starts at day 5 -> days 0..4 MUST NOT count as Not Completed.
+            // Logs completed on 5,7,9,11,13 (5 days -> D+1 even days 6,8,10,12,14 = 80 rec)
+            // Missing on 6,8,10,12,14 (5 days -> D+1 odd days 7,9,11,13,15 = 60 rec)
+            HabitInfo(1L, "Breathwork", "YES_NO", "DAILY", false, base.plusDays(5).toString()),
+            // 100% completion (0 Not Completed) -> MUST go into warmingUpHabits (two-sided guardrail)
+            HabitInfo(2L, "Always Done", "YES_NO", "DAILY", false, base.plusDays(5).toString()),
+            // Archived -> excluded entirely
+            HabitInfo(3L, "Archived", "YES_NO", "DAILY", true, base.toString()),
+            // Hidden -> excluded and counted in hiddenActiveCount
+            HabitInfo(4L, "Hidden", "YES_NO", "DAILY", false, base.toString(), hiddenInImpacts = true),
+        )
+        val logs = mutableListOf<HabitLogDay>()
+        for (d in listOf(5, 7, 9, 11, 13)) {
+            logs.add(HabitLogDay(1L, base.plusDays(d.toLong()).toString(), true, 1.0))
+        }
+        for (d in 5..14) {
+            logs.add(HabitLogDay(2L, base.plusDays(d.toLong()).toString(), true, 1.0))
+        }
+        val exportMs = base.plusDays(15).atStartOfDay(zone).toInstant().toEpochMilli()
+
+        val result = ImpactsCalculator.analyzeHabitsNextDay(
+            days = days,
+            habits = habits,
+            habitLogs = logs,
+            backupExportedAtMs = exportMs,
+            zoneId = zone,
+        )
+        assertEquals(1, result.hiddenActiveCount)
+        assertEquals(1, result.readyHabits.size)
+        val breathwork = result.readyHabits.single()
+        assertEquals(5, breathwork.completedBucket.sampleCount)
+        assertEquals(5, breathwork.notCompletedBucket.sampleCount)
+        assertEquals(20.0, breathwork.completedBucket.deltaRecovery!!, 0.01)
+        assertEquals(1, result.warmingUpHabits.size)
+        assertEquals("Always Done", result.warmingUpHabits.single().habit.name)
+    }
+
+    @Test
+    fun soberDaysOnly_filtersDayDForNextDayAndDayDMinus1ForSameDayWhileKeepingAlcoholUnfiltered() {
+        val base = LocalDate.of(2026, 10, 1)
+        // Days 0..5 have alcohol = 2.0 on days 0..4, sober on days 5..15
+        val days = (0..15).map { i ->
+            val d = base.plusDays(i.toLong())
+            DailyMetricSnapshot(
+                dateIso = d.toString(),
+                alcoholDrinks = if (i in 0..4) 2.0 else 0.0,
+                steps = 5_000L,
+                sleepStartEpochMs = epoch(d.minusDays(1), 23, 0),
+                recoveryScore = 70.0,
+                hrvRmssdMs = 60.0,
+                restingHrBpm = 55.0,
+                sleepMinutes = 450,
+            )
+        }
+        val moods = (0..15).map { i ->
+            MoodDaySnapshot(base.plusDays(i.toLong()).toString(), 4.5, 4.0, 1, "HIGH_PLEASANT", 0)
+        }
+
+        val unfiltered = ImpactsCalculator.analyze(days, zone, excludeAlcoholConfounders = false)
+        val sober = ImpactsCalculator.analyze(days, zone, excludeAlcoholConfounders = true)
+
+        // Alcohol card stays identical
+        val alcUnf = unfiltered.first { it.category == ImpactCategory.ALCOHOL }
+        val alcSob = sober.first { it.category == ImpactCategory.ALCOHOL }
+        assertEquals(alcUnf.pairedDaysCount, alcSob.pairedDaysCount)
+
+        // Activity (D -> D+1) excludes Day D 0..4 (5 pairs removed: 15 -> 10)
+        val actUnf = unfiltered.first { it.category == ImpactCategory.ACTIVITY }
+        val actSob = sober.first { it.category == ImpactCategory.ACTIVITY }
+        assertEquals(15, actUnf.pairedDaysCount)
+        assertEquals(10, actSob.pairedDaysCount)
+
+        // Sleep Timing (morning D) excludes D when D-1 had alcohol (days 1..5 removed: 16 -> 11)
+        val sleepUnf = unfiltered.first { it.category == ImpactCategory.SLEEP_TIMING }
+        val sleepSob = sober.first { it.category == ImpactCategory.SLEEP_TIMING }
+        assertEquals(16, sleepUnf.pairedDaysCount)
+        assertEquals(11, sleepSob.pairedDaysCount)
+
+        // Same-Day Recovery -> Mood (Day D) excludes D when D-1 had alcohol (days 1..5 removed: 16 -> 11)
+        val sameUnf = ImpactsCalculator.analyzeSameDayRecoveryToMood(days, moods, excludeAlcoholConfounders = false)
+        val sameSob = ImpactsCalculator.analyzeSameDayRecoveryToMood(days, moods, excludeAlcoholConfounders = true)
+        assertEquals(16, sameUnf.pairedDaysCount)
+        assertEquals(11, sameSob.pairedDaysCount)
     }
 }

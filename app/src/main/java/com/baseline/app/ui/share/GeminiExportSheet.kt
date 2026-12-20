@@ -46,6 +46,7 @@ private val shortDateFmt = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 @Composable
 fun GeminiExportBottomSheet(
     allDays: List<DailyMetricSnapshot>,
+    externalContext: ExternalCsvContext = ExternalCsvContext(),
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -54,8 +55,12 @@ fun GeminiExportBottomSheet(
     val slice = remember(allDays, selectedRange) {
         allDays.sortedBy { it.date }.takeLast(selectedRange.days)
     }
-    val payload = remember(slice, selectedRange) {
-        if (slice.isNotEmpty()) GeminiShareLauncher.buildCsvPrompt(slice, selectedRange) else null
+    val payload = remember(slice, selectedRange, externalContext) {
+        if (slice.isNotEmpty()) {
+            GeminiShareLauncher.buildCsvPrompt(slice, selectedRange, externalContext)
+        } else {
+            null
+        }
     }
 
     ModalBottomSheet(
@@ -94,12 +99,18 @@ fun GeminiExportBottomSheet(
                 }
             }
 
+            val extrasLabel = buildList {
+                if (externalContext.valenceLinked) add("Valence mood")
+                if (externalContext.regimenLinked) add("Regimen habits")
+            }.joinToString(" + ")
+
             val meta = if (slice.isEmpty()) {
                 "No synced days yet — grant Health Connect permissions and sync first."
             } else {
                 val span = "${slice.first().date.format(shortDateFmt)}–${slice.last().date.format(shortDateFmt)}"
                 val lines = payload?.lineSequence()?.count() ?: 0
-                "${slice.size} days · $span · $lines lines"
+                val base = "${slice.size} days · $span · $lines lines"
+                if (extrasLabel.isNotEmpty()) "$base · incl. $extrasLabel" else base
             }
             Text(
                 text = meta,

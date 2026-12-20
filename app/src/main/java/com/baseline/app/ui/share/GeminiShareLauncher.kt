@@ -10,12 +10,25 @@ import android.os.Build
 import android.widget.Toast
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.HabitInfo
+import com.baseline.app.domain.model.HabitLogDay
+import com.baseline.app.domain.model.MoodDaySnapshot
+import java.time.LocalDate
 import java.util.Locale
 
 enum class GeminiExportRange(val label: String, val days: Int) {
     D30("30D", 30),
     D90("90D", 90),
 }
+
+data class ExternalCsvContext(
+    val valenceLinked: Boolean = false,
+    val moodsByDate: Map<String, MoodDaySnapshot> = emptyMap(),
+    val regimenLinked: Boolean = false,
+    val habits: List<HabitInfo> = emptyList(),
+    val habitLogsByDate: Map<String, List<HabitLogDay>> = emptyMap(),
+    val regimenExportDate: LocalDate? = null,
+)
 
 object GeminiShareLauncher {
     const val GEMINI_PACKAGE = "com.google.android.apps.bard"
@@ -24,35 +37,93 @@ object GeminiShareLauncher {
     fun buildCsvPrompt(
         days: List<DailyMetricSnapshot>,
         range: GeminiExportRange = GeminiExportRange.D30,
+        externalContext: ExternalCsvContext = ExternalCsvContext(),
     ): String {
         val slice = days.sortedBy { it.date }.takeLast(range.days)
         val sb = StringBuilder()
         sb.appendLine("Analyze my last ${slice.size} days of health metrics from Baseline (offline Android dashboard).")
-        sb.appendLine("Summarize recovery trends, sleep debt, HRV/RHR deviations, EWMA weight velocity (lbs/wk), BP AHA zones, and alcohol/activity impacts on next-day recovery.")
+        val extras = buildList {
+            if (externalContext.valenceLinked) add("Valence mood")
+            if (externalContext.regimenLinked) add("Regimen habit completion")
+        }
+        val extraPhrase = if (extras.isNotEmpty()) ", plus ${extras.joinToString(" and ")}" else ""
+        sb.appendLine("Summarize recovery trends, sleep debt, HRV/RHR deviations, EWMA weight velocity (lbs/wk), BP AHA zones, and alcohol/activity impacts on next-day recovery$extraPhrase.")
         sb.appendLine()
-        sb.appendLine("date,recovery_pct,strain_pct,hrv_ms,rhr_bpm,sleep_min,steps,active_kcal,workout_min,weight_lbs,ewma_weight_lbs,body_fat_pct,bp_sys,bp_dia,alcohol_drinks")
-        for (d in slice) {
-            sb.appendLine(
+
+        val headerCols = buildList {
+            addAll(
                 listOf(
-                    d.dateIso,
-                    d.recoveryScore.fmt(0),
-                    d.strainScore.fmt(0),
-                    d.hrvRmssdMs.fmt(1),
-                    d.restingHrBpm.fmt(0),
-                    d.sleepMinutes?.toString().orEmpty(),
-                    d.steps?.toString().orEmpty(),
-                    d.activeCaloriesKcal.fmt(0),
-                    d.workoutMinutes?.toString().orEmpty(),
-                    d.weightKg?.let { UnitConverter.kgToLbs(it) }.fmt(1),
-                    d.ewmaWeightKg?.let { UnitConverter.kgToLbs(it) }.fmt(1),
-                    d.bodyFatPct.fmt(1),
-                    d.bpSystolicAvg.fmt(0),
-                    d.bpDiastolicAvg.fmt(0),
-                    d.alcoholDrinks.fmt(1),
-                ).joinToString(","),
+                    "date", "recovery_pct", "strain_pct", "hrv_ms", "rhr_bpm", "sleep_min",
+                    "steps", "active_kcal", "workout_min", "weight_lbs", "ewma_weight_lbs",
+                    "body_fat_pct", "bp_sys", "bp_dia", "alcohol_drinks",
+                ),
             )
+            if (externalContext.valenceLinked) {
+                add("mood_pleasantness")
+                add("mood_energy")
+            }
+            if (externalContext.regimenLinked) {
+                add("habits_completed_pct")
+            }
+        }
+        sb.appendLine(headerCols.joinToString(","))
+
+        for (d in slice) {
+            val row = buildList {
+                add(d.dateIso)
+                add(d.recoveryScore.fmt(0))
+                add(d.strainScore.fmt(0))
+                add(d.hrvRmssdMs.fmt(1))
+                add(d.restingHrBpm.fmt(0))
+                add(d.sleepMinutes?.toString().orEmpty())
+                add(d.steps?.toString().orEmpty())
+                add(d.activeCaloriesKcal.fmt(0))
+                add(d.workoutMinutes?.toString().orEmpty())
+                add(d.weightKg?.let { UnitConverter.kgToLbs(it) }.fmt(1))
+                add(d.ewmaWeightKg?.let { UnitConverter.kgToLbs(it) }.fmt(1))
+                add(d.bodyFatPct.fmt(1))
+                add(d.bpSystolicAvg.fmt(0))
+                add(d.bpDiastolicAvg.fmt(0))
+                add(d.alcoholDrinks.fmt(1))
+
+                if (externalContext.valenceLinked) {
+                    val mood = externalContext.moodsByDate[d.dateIso]
+                    add(mood?.avgPleasantness.fmt(2))
+                    add(mood?.avgEnergy.fmt(2))
+                }
+                if (externalContext.regimenLinked) {
+                    val pct = computeHabitsCompletedPct(
+                        date = d.date,
+                        habits = externalContext.habits,
+                        logsForDate = externalContext.habitLogsByDate[d.dateIso].orEmpty(),
+                        regimenExportDate = externalContext.regimenExportDate,
+                    )
+                    add(pct.fmt(0))
+                }
+            }
+            sb.appendLine(row.joinToString(","))
         }
         return sb.toString()
+    }
+
+    internal fun computeHabitsCompletedPct(
+        date: LocalDate,
+        habits: List<HabitInfo>,
+        logsForDate: List<HabitLogDay>,
+        regimenExportDate: LocalDate?,
+    ): Double? {
+        if (regimenExportDate != null && date.isAfter(regimenExportDate)) return null
+        val eligible = habits.filter { habit ->
+            if (habit.isArchived) return@filter false
+            val earliest = habit.earliestLoggedDateIso?.let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+            } ?: return@filter false
+            !date.isBefore(earliest)
+        }
+        if (eligible.isEmpty()) return null
+        val completedIds = logsForDate.filter { it.completed }.map { it.habitId }.toSet()
+        val done = eligible.count { it.habitId in completedIds }
+        return (done.toDouble() / eligible.size.toDouble()) * 100.0
     }
 
     fun launch(context: Context, payload: String): Boolean {

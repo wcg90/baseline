@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.scoring.BpSummaryCalculator
+import com.baseline.app.domain.scoring.BpTwoWindowSummary
+import com.baseline.app.domain.scoring.BpWindowSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +23,10 @@ enum class TrendRange(val label: String, val days: Int) {
 data class TrendsUiState(
     val range: TrendRange = TrendRange.D30,
     val days: List<DailyMetricSnapshot> = emptyList(),
+    val bpSummary: BpTwoWindowSummary = BpTwoWindowSummary(
+        window7d = BpWindowSummary(7, null, null, 0, null),
+        window30d = BpWindowSummary(30, null, null, 0, null),
+    ),
     val showBodyFatOverlay: Boolean = false,
     val showBpAmPmSplit: Boolean = true,
 )
@@ -39,9 +46,11 @@ class TrendsViewModel(
     ) { allDays, range, bodyFat, bpSplit ->
         val sorted = allDays.sortedBy { it.date }
         val slice = sorted.takeLast(range.days)
+        val bpSummary = BpSummaryCalculator.summarize(sorted)
         TrendsUiState(
             range = range,
             days = slice,
+            bpSummary = bpSummary,
             showBodyFatOverlay = bodyFat,
             showBpAmPmSplit = bpSplit,
         )
