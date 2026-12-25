@@ -78,7 +78,7 @@ object KnownHealthSources {
             packageName == "com.garmin.android.apps.connectmobile" -> "Garmin Connect"
             packageName == "com.ouraring.oura" -> "Oura"
             packageName == "com.whoop.android" -> "WHOOP"
-            packageName == "com.drinktracker.app" -> "Drink Tracker"
+            packageName == "com.drinktracker.app" || packageName == "com.wcg90.drinktracker" -> "Drink Tracker"
             packageName == "com.myfitnesspal.android" -> "MyFitnessPal"
             packageName == "com.cronometer.android.gold" -> "Cronometer"
             packageName.contains("withings", ignoreCase = true) -> "Withings"
