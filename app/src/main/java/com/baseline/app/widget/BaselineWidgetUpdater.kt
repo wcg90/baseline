@@ -1,84 +1,40 @@
 package com.baseline.app.widget
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.glance.GlanceId
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.appwidget.updateAll
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import com.baseline.app.BaselineApplication
-import com.baseline.app.domain.LogicalClock
-import com.baseline.app.domain.UnitConverter
-import com.baseline.app.domain.scoring.ScoringEngine
-import com.baseline.app.domain.scoring.WeightEwmaCalculator
 import kotlinx.coroutines.flow.first
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import kotlin.math.roundToInt
 
 object BaselineWidgetUpdater {
-    private val dateFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 
-    private data class WidgetSnapshot(
-        val dateLabel: String,
-        val hasRecovery: Boolean,
-        val recoveryPct: Int,
-        val weightDisplay: String,
-        val weeklyDeltaDisplay: String,
-        val sleepDisplay: String,
-        val strainDisplay: String,
-        val strainTargetDisplay: String,
-        val stepsDisplay: String,
-    )
-
-    private suspend fun buildSnapshot(context: Context): WidgetSnapshot {
+    private suspend fun buildSnapshot(context: Context): BaselineWidgetSnapshot {
         val app = context.applicationContext as? BaselineApplication
-            ?: return WidgetSnapshot("Today", false, 0, "—", "No data", "—", "—", "", "—")
+            ?: return BaselineWidgetSnapshot()
         val prefs = app.container.preferencesRepository.preferencesFlow.first()
-        val logicalToday = LogicalClock.logicalDate(
-            LocalDateTime.now(ZoneId.systemDefault()),
-            prefs.dayCutoffHour,
-        )
-        val sorted = app.container.baselineRepository.getAllDays().sortedBy { it.date }
-        val todayMetric = sorted.lastOrNull { it.date == logicalToday } ?: sorted.lastOrNull()
-        val referenceDate = todayMetric?.date ?: logicalToday
-        val weightSummary = WeightEwmaCalculator.summarize(sorted, referenceDate)
-
-        val recovery = todayMetric?.recoveryScore?.roundToInt()
-        val weightDisplay = weightSummary.latestEwmaKg?.let {
-            UnitConverter.formatWeight(it, prefs.weightUnit)
-        } ?: "—"
-        val deltaDisplay = weightSummary.weeklyRateKg?.let {
-            UnitConverter.formatWeeklyWeightRate(it, prefs.weightUnit)
-        } ?: "EWMA trend"
-        val sleepDisplay = todayMetric?.sleepMinutes?.takeIf { it > 0 }?.let {
-            UnitConverter.formatDurationMinutes(it)
-        } ?: "—"
-        val strainDisplay = todayMetric?.strainScore?.roundToInt()?.toString() ?: "—"
-        val strainTarget = ScoringEngine.computeStrainTarget(todayMetric?.recoveryScore)
-        val strainTargetDisplay = strainTarget?.let { "Target ${it.min}–${it.max}" }.orEmpty()
-        val stepsDisplay = todayMetric?.steps?.let { UnitConverter.formatNumber(it) } ?: "—"
-
-        return WidgetSnapshot(
-            dateLabel = referenceDate.format(dateFormatter),
-            hasRecovery = recovery != null,
-            recoveryPct = recovery ?: 0,
-            weightDisplay = weightDisplay,
-            weeklyDeltaDisplay = deltaDisplay,
-            sleepDisplay = sleepDisplay,
-            strainDisplay = strainDisplay,
-            strainTargetDisplay = strainTargetDisplay,
-            stepsDisplay = stepsDisplay,
+        val allDays = app.container.baselineRepository.getAllDays()
+        val zoneId = ZoneId.systemDefault()
+        return BaselineWidgetSnapshotBuilder.build(
+            allDays = allDays,
+            prefs = prefs,
+            now = LocalDateTime.now(zoneId),
+            zoneId = zoneId,
         )
     }
 
     private fun applySnapshot(
-        prefs: androidx.datastore.preferences.core.MutablePreferences,
-        snapshot: WidgetSnapshot,
+        prefs: MutablePreferences,
+        snapshot: BaselineWidgetSnapshot,
     ) {
-        prefs[BaselineWidgetState.KEY_DATE_LABEL] = snapshot.dateLabel
+        prefs[BaselineWidgetState.KEY_SNAPSHOT_JSON] = BaselineWidgetState.encodeSnapshot(snapshot)
+        // Mirror core legacy keys so older/cached layouts remain consistent during upgrades.
+        prefs[BaselineWidgetState.KEY_DATE_LABEL] = snapshot.shortDateLabel
         prefs[BaselineWidgetState.KEY_HAS_RECOVERY] = snapshot.hasRecovery
         prefs[BaselineWidgetState.KEY_RECOVERY_PCT] = snapshot.recoveryPct
         prefs[BaselineWidgetState.KEY_WEIGHT_DISPLAY] = snapshot.weightDisplay

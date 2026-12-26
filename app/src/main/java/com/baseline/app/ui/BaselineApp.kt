@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,7 +61,11 @@ import java.time.ZoneId
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun BaselineApp(container: AppContainer) {
+fun BaselineApp(
+    container: AppContainer,
+    requestedTab: String? = null,
+    onConsumedRequestedTab: () -> Unit = {},
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = AppDestination.fromRoute(backStackEntry?.destination?.route)
@@ -82,6 +87,15 @@ fun BaselineApp(container: AppContainer) {
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    LaunchedEffect(requestedTab) {
+        val tab = requestedTab ?: return@LaunchedEffect
+        val destination = AppDestination.bottomTabs.firstOrNull { it.route == tab }
+        if (destination != null) {
+            navigateToTab(destination)
+        }
+        onConsumedRequestedTab()
     }
 
     val enterEffectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()

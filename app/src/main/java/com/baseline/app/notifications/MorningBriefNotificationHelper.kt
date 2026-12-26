@@ -131,9 +131,13 @@ object MorningBriefNotificationHelper {
             .setPriority(priority)
             .build()
 
-        return runCatching {
+        return try {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
             true
-        }.getOrDefault(false)
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
     }
 }
