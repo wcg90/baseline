@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -39,6 +40,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -62,10 +66,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.HealthConnectManager
+import com.baseline.app.data.preferences.BaselinePreferences
 import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.preferences.KnownHealthSources
 import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.domain.UnitConverter
+import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.ui.theme.RecoveryModerate
 import java.time.Instant
 import java.time.ZoneId
@@ -89,7 +95,7 @@ fun SettingsScreen(
         contract = PermissionController.createRequestPermissionResultContract(),
     ) {
         viewModel.refreshStatus(context)
-        viewModel.runManual90DayResync()
+        viewModel.runManualBackfillResync()
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -109,6 +115,18 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) viewModel.linkExternalBackup(ExternalSource.REGIMEN, uri)
+    }
+
+    val autoBackupCreator = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) viewModel.configureAutoBackup(uri)
+    }
+
+    val restoreBackupPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.restoreBackup(uri)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -164,6 +182,32 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+
+                    if (state.healthConnectStatus.availability == HealthConnectAvailability.AVAILABLE) {
+                        val vitalsGranted = (if (state.healthConnectStatus.hasSpo2Permission) 1 else 0) +
+                            (if (state.healthConnectStatus.hasRespRatePermission) 1 else 0)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Optional overnight vitals (SpO2 & Resp Rate): $vitalsGranted/2",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (vitalsGranted < 2) {
+                                TextButton(
+                                    onClick = {
+                                        hcPermissionLauncher.launch(HealthConnectManager.OPTIONAL_VITALS_PERMISSIONS)
+                                    },
+                                ) {
+                                    Text("Grant Vitals")
+                                }
+                            }
+                        }
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -421,6 +465,56 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        OutlinedButton(
+                            onClick = { viewModel.sendTestBrief(context) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Send Test Brief")
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Weekly Recap (Sundays)", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "Sunday morning summary of recovery, sleep & weight trend",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.preferences.weeklyRecapEnabled,
+                            onCheckedChange = { enabled ->
+                                viewModel.setWeeklyRecapEnabled(context, enabled)
+                            },
+                        )
+                    }
+
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Health Alerts", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "High-priority alert when a vital deviates >2σ or BP hits Stage 2+",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.preferences.healthAlertsEnabled,
+                            onCheckedChange = { enabled ->
+                                viewModel.setHealthAlertsEnabled(context, enabled)
+                            },
+                        )
                     }
                 }
             }
@@ -481,7 +575,48 @@ fun SettingsScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("Targets & Day Boundary", style = MaterialTheme.typography.titleMedium)
+                    Text("Targets & Preferences", style = MaterialTheme.typography.titleMedium)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Weight Unit", style = MaterialTheme.typography.bodyMedium)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            WeightUnit.entries.forEachIndexed { index, unit ->
+                                SegmentedButton(
+                                    selected = state.preferences.weightUnit == unit,
+                                    onClick = { viewModel.setWeightUnit(context, unit) },
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = WeightUnit.entries.size,
+                                    ),
+                                ) {
+                                    Text(unit.label)
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Backfill History", style = MaterialTheme.typography.bodyMedium)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            BaselinePreferences.SUPPORTED_BACKFILL_DAYS.forEachIndexed { index, days ->
+                                val label = if (days == 365) "1Y" else "${days}D"
+                                SegmentedButton(
+                                    selected = state.preferences.backfillDays == days,
+                                    onClick = { viewModel.setBackfillDays(days) },
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = BaselinePreferences.SUPPORTED_BACKFILL_DAYS.size,
+                                    ),
+                                ) {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
 
                     StepperRow(
                         label = "Sleep Target",
@@ -521,6 +656,111 @@ fun SettingsScreen(
             }
         }
 
+        // Baseline Auto-Backup (SAF JSON)
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Save,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text("Baseline Auto-Backup", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Continuously writes baseline_backup.json to local storage or Google Drive after each sync.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    val backupSubtitle = when {
+                        state.preferences.autoBackupPermissionLost ->
+                            "Write permission lost — please re-link backup file"
+                        state.preferences.isAutoBackupLinked() -> {
+                            val name = state.preferences.autoBackupDisplayName ?: "baseline_backup.json"
+                            val ts = state.preferences.autoBackupLastExportMs?.let {
+                                " · ${
+                                    Instant.ofEpochMilli(it)
+                                        .atZone(ZoneId.systemDefault())
+                                        .format(syncTimestampFmt)
+                                }"
+                            }.orEmpty()
+                            "$name$ts"
+                        }
+                        else -> "Not configured"
+                    }
+                    Text(
+                        text = backupSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.preferences.autoBackupPermissionLost) {
+                            RecoveryModerate
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+
+                    state.backup.error?.let { err ->
+                        Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    } ?: state.backup.message?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!state.preferences.isAutoBackupLinked() || state.preferences.autoBackupPermissionLost) {
+                            OutlinedButton(
+                                onClick = { autoBackupCreator.launch("baseline_backup.json") },
+                                enabled = !state.backup.isBusy,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    if (state.preferences.autoBackupPermissionLost) {
+                                        "Re-link Backup"
+                                    } else {
+                                        "Set Up Backup"
+                                    },
+                                )
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = viewModel::runAutoBackupNow,
+                                enabled = !state.backup.isBusy,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Back Up Now")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { restoreBackupPicker.launch(arrayOf("application/json", "*/*")) },
+                            enabled = !state.backup.isBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Restore Backup")
+                        }
+                    }
+
+                    if (state.preferences.isAutoBackupLinked()) {
+                        TextButton(
+                            onClick = viewModel::disconnectAutoBackup,
+                            enabled = !state.backup.isBusy,
+                        ) {
+                            Text("Disconnect Auto-Backup", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+
         // Sync Controls
         item {
             ElevatedCard(
@@ -545,7 +785,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(
-                        onClick = viewModel::runManual90DayResync,
+                        onClick = viewModel::runManualBackfillResync,
                         enabled = !state.isSyncing,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -556,7 +796,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Syncing 90 days…")
+                            Text("Syncing ${state.preferences.backfillDays} days…")
                         } else {
                             Icon(
                                 imageVector = Icons.Outlined.Sync,
@@ -564,7 +804,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Re-Sync Last 90 Days")
+                            Text("Re-Sync Last ${state.preferences.backfillDays} Days")
                         }
                     }
                     state.statusMessage?.let { msg ->

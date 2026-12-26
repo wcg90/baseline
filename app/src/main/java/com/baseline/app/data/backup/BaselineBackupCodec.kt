@@ -1,0 +1,228 @@
+package com.baseline.app.data.backup
+
+import com.baseline.app.data.preferences.BaselinePreferences
+import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.WeightUnit
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+
+data class ParsedBackupSettings(
+    val sleepTargetMinutes: Int? = null,
+    val dayCutoffHour: Int? = null,
+    val weightUnit: WeightUnit? = null,
+    val backfillDays: Int? = null,
+)
+
+data class ParsedBaselineBackup(
+    val schemaVersion: Int,
+    val exportedAtMs: Long,
+    val days: List<DailyMetricSnapshot>,
+    val settings: ParsedBackupSettings,
+)
+
+/**
+ * Reflection-free JSON codec for Baseline's SAF auto-backup file (`baseline_backup.json`).
+ * Safe under R8/ProGuard minification.
+ */
+object BaselineBackupCodec {
+    const val APP_NAME = "Baseline"
+    const val SCHEMA_VERSION = 1
+
+    fun encode(
+        days: List<DailyMetricSnapshot>,
+        prefs: BaselinePreferences,
+        exportedAtMs: Long = System.currentTimeMillis(),
+    ): String {
+        val root = JSONObject().apply {
+            put("app", APP_NAME)
+            put("schemaVersion", SCHEMA_VERSION)
+            put("exportedAt", exportedAtMs)
+            put("exportedAtUtc", Instant.ofEpochMilli(exportedAtMs).toString())
+            put(
+                "settings",
+                JSONObject().apply {
+                    put("sleepTargetMinutes", prefs.sleepTargetMinutes)
+                    put("dayCutoffHour", prefs.dayCutoffHour)
+                    put("weightUnit", prefs.weightUnit.name)
+                    put("backfillDays", prefs.backfillDays)
+                },
+            )
+            val arr = JSONArray()
+            days.sortedBy { it.dateIso }.forEach { d ->
+                arr.put(encodeSnapshot(d))
+            }
+            put("dailyMetrics", arr)
+        }
+        return root.toString(2)
+    }
+
+    fun decode(jsonText: String): ParsedBaselineBackup {
+        val root = try {
+            JSONObject(jsonText)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Invalid JSON file: ${e.message}", e)
+        }
+
+        val appName = root.optString("app", "")
+        require(appName == APP_NAME) {
+            "Not a Baseline backup file (expected app=\"$APP_NAME\")."
+        }
+
+        val schemaVersion = root.optInt("schemaVersion", -1)
+        require(schemaVersion >= 1) {
+            "Unsupported Baseline backup schemaVersion: $schemaVersion."
+        }
+
+        val exportedAtMs = root.optLong("exportedAt", 0L).let { ms ->
+            if (ms > 0L) {
+                ms
+            } else {
+                val utc = root.optString("exportedAtUtc", "").trim()
+                if (utc.isNotEmpty()) {
+                    runCatching { Instant.parse(utc).toEpochMilli() }.getOrDefault(System.currentTimeMillis())
+                } else {
+                    System.currentTimeMillis()
+                }
+            }
+        }
+
+        val settingsObj = root.optJSONObject("settings")
+        val settings = ParsedBackupSettings(
+            sleepTargetMinutes = settingsObj.optNullableInt("sleepTargetMinutes"),
+            dayCutoffHour = settingsObj.optNullableInt("dayCutoffHour"),
+            weightUnit = settingsObj?.optString("weightUnit", "")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw -> runCatching { WeightUnit.valueOf(raw) }.getOrNull() },
+            backfillDays = settingsObj.optNullableInt("backfillDays"),
+        )
+
+        val arr = root.optJSONArray("dailyMetrics")
+            ?: throw IllegalArgumentException("Baseline backup is missing 'dailyMetrics'.")
+
+        val days = ArrayList<DailyMetricSnapshot>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val dateIso = obj.optString("dateIso", "").trim()
+            if (dateIso.isEmpty()) continue
+            if (runCatching { LocalDate.parse(dateIso) }.isFailure) continue
+            days.add(decodeSnapshot(obj, dateIso))
+        }
+
+        return ParsedBaselineBackup(
+            schemaVersion = schemaVersion,
+            exportedAtMs = exportedAtMs,
+            days = days.sortedBy { it.dateIso },
+            settings = settings,
+        )
+    }
+
+    private fun encodeSnapshot(d: DailyMetricSnapshot): JSONObject = JSONObject().apply {
+        put("dateIso", d.dateIso)
+        putOptDouble("hrvRmssdMs", d.hrvRmssdMs)
+        putOptDouble("restingHrBpm", d.restingHrBpm)
+        putOptInt("sleepMinutes", d.sleepMinutes)
+        putOptLong("sleepStartEpochMs", d.sleepStartEpochMs)
+        putOptLong("sleepEndEpochMs", d.sleepEndEpochMs)
+        putOptInt("sleepRemMinutes", d.sleepRemMinutes)
+        putOptInt("sleepDeepMinutes", d.sleepDeepMinutes)
+        putOptInt("sleepLightMinutes", d.sleepLightMinutes)
+        putOptInt("sleepAwakeMinutes", d.sleepAwakeMinutes)
+        putOptDouble("sleepEfficiencyPct", d.sleepEfficiencyPct)
+        putOptLong("steps", d.steps)
+        putOptDouble("activeCaloriesKcal", d.activeCaloriesKcal)
+        putOptInt("workoutMinutes", d.workoutMinutes)
+        putOptInt("workoutCount", d.workoutCount)
+        putOptDouble("weightKg", d.weightKg)
+        putOptDouble("bodyFatPct", d.bodyFatPct)
+        putOptDouble("leanMassKg", d.leanMassKg)
+        putOptDouble("bpSystolicAvg", d.bpSystolicAvg)
+        putOptDouble("bpDiastolicAvg", d.bpDiastolicAvg)
+        putOptInt("bpReadingCount", d.bpReadingCount)
+        putOptDouble("bpAmSystolicAvg", d.bpAmSystolicAvg)
+        putOptDouble("bpAmDiastolicAvg", d.bpAmDiastolicAvg)
+        putOptDouble("bpPmSystolicAvg", d.bpPmSystolicAvg)
+        putOptDouble("bpPmDiastolicAvg", d.bpPmDiastolicAvg)
+        putOptDouble("alcoholDrinks", d.alcoholDrinks)
+        putOptDouble("nutritionCaloriesKcal", d.nutritionCaloriesKcal)
+        putOptDouble("nutritionProteinGrams", d.nutritionProteinGrams)
+        putOptDouble("nutritionCarbsGrams", d.nutritionCarbsGrams)
+        putOptDouble("nutritionFatGrams", d.nutritionFatGrams)
+        putOptDouble("caffeineMg", d.caffeineMg)
+        putOptDouble("spo2Pct", d.spo2Pct)
+        putOptDouble("respiratoryRateBpm", d.respiratoryRateBpm)
+        putOptDouble("recoveryScore", d.recoveryScore)
+        putOptDouble("strainScore", d.strainScore)
+        putOptDouble("ewmaWeightKg", d.ewmaWeightKg)
+        put("syncedAtEpochMs", d.syncedAtEpochMs)
+    }
+
+    private fun decodeSnapshot(obj: JSONObject, dateIso: String): DailyMetricSnapshot = DailyMetricSnapshot(
+        dateIso = dateIso,
+        hrvRmssdMs = obj.optNullableDouble("hrvRmssdMs"),
+        restingHrBpm = obj.optNullableDouble("restingHrBpm"),
+        sleepMinutes = obj.optNullableInt("sleepMinutes"),
+        sleepStartEpochMs = obj.optNullableLong("sleepStartEpochMs"),
+        sleepEndEpochMs = obj.optNullableLong("sleepEndEpochMs"),
+        sleepRemMinutes = obj.optNullableInt("sleepRemMinutes"),
+        sleepDeepMinutes = obj.optNullableInt("sleepDeepMinutes"),
+        sleepLightMinutes = obj.optNullableInt("sleepLightMinutes"),
+        sleepAwakeMinutes = obj.optNullableInt("sleepAwakeMinutes"),
+        sleepEfficiencyPct = obj.optNullableDouble("sleepEfficiencyPct"),
+        steps = obj.optNullableLong("steps"),
+        activeCaloriesKcal = obj.optNullableDouble("activeCaloriesKcal"),
+        workoutMinutes = obj.optNullableInt("workoutMinutes"),
+        workoutCount = obj.optNullableInt("workoutCount"),
+        weightKg = obj.optNullableDouble("weightKg"),
+        bodyFatPct = obj.optNullableDouble("bodyFatPct"),
+        leanMassKg = obj.optNullableDouble("leanMassKg"),
+        bpSystolicAvg = obj.optNullableDouble("bpSystolicAvg"),
+        bpDiastolicAvg = obj.optNullableDouble("bpDiastolicAvg"),
+        bpReadingCount = obj.optNullableInt("bpReadingCount"),
+        bpAmSystolicAvg = obj.optNullableDouble("bpAmSystolicAvg"),
+        bpAmDiastolicAvg = obj.optNullableDouble("bpAmDiastolicAvg"),
+        bpPmSystolicAvg = obj.optNullableDouble("bpPmSystolicAvg"),
+        bpPmDiastolicAvg = obj.optNullableDouble("bpPmDiastolicAvg"),
+        alcoholDrinks = obj.optNullableDouble("alcoholDrinks"),
+        nutritionCaloriesKcal = obj.optNullableDouble("nutritionCaloriesKcal"),
+        nutritionProteinGrams = obj.optNullableDouble("nutritionProteinGrams"),
+        nutritionCarbsGrams = obj.optNullableDouble("nutritionCarbsGrams"),
+        nutritionFatGrams = obj.optNullableDouble("nutritionFatGrams"),
+        caffeineMg = obj.optNullableDouble("caffeineMg"),
+        spo2Pct = obj.optNullableDouble("spo2Pct"),
+        respiratoryRateBpm = obj.optNullableDouble("respiratoryRateBpm"),
+        recoveryScore = obj.optNullableDouble("recoveryScore"),
+        strainScore = obj.optNullableDouble("strainScore"),
+        ewmaWeightKg = obj.optNullableDouble("ewmaWeightKg"),
+        syncedAtEpochMs = obj.optLong("syncedAtEpochMs", 0L),
+    )
+
+    private fun JSONObject.putOptDouble(key: String, value: Double?) {
+        if (value != null && value.isFinite()) put(key, value)
+    }
+
+    private fun JSONObject.putOptInt(key: String, value: Int?) {
+        if (value != null) put(key, value)
+    }
+
+    private fun JSONObject.putOptLong(key: String, value: Long?) {
+        if (value != null) put(key, value)
+    }
+
+    private fun JSONObject?.optNullableDouble(key: String): Double? {
+        if (this == null || !has(key) || isNull(key)) return null
+        val v = optDouble(key, Double.NaN)
+        return if (v.isFinite()) v else null
+    }
+
+    private fun JSONObject?.optNullableInt(key: String): Int? {
+        if (this == null || !has(key) || isNull(key)) return null
+        return runCatching { getInt(key) }.getOrNull()
+    }
+
+    private fun JSONObject?.optNullableLong(key: String): Long? {
+        if (this == null || !has(key) || isNull(key)) return null
+        return runCatching { getLong(key) }.getOrNull()
+    }
+}

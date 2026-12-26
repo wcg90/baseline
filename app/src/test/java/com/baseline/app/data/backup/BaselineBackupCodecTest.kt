@@ -1,0 +1,78 @@
+package com.baseline.app.data.backup
+
+import com.baseline.app.data.preferences.BaselinePreferences
+import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.WeightUnit
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class BaselineBackupCodecTest {
+
+    @Test
+    fun roundTripsV3SnapshotAndSettings() {
+        val day = DailyMetricSnapshot(
+            dateIso = "2026-12-21",
+            hrvRmssdMs = 64.5,
+            restingHrBpm = 53.0,
+            sleepMinutes = 450,
+            sleepRemMinutes = 95,
+            sleepDeepMinutes = 85,
+            sleepLightMinutes = 240,
+            sleepAwakeMinutes = 30,
+            sleepEfficiencyPct = 93.3,
+            steps = 11234L,
+            nutritionCaloriesKcal = 2250.0,
+            nutritionProteinGrams = 155.0,
+            nutritionCarbsGrams = 220.0,
+            nutritionFatGrams = 70.0,
+            caffeineMg = 180.0,
+            spo2Pct = 97.8,
+            respiratoryRateBpm = 14.2,
+            weightKg = 78.4,
+        )
+        val prefs = BaselinePreferences(
+            sleepTargetMinutes = 465,
+            dayCutoffHour = 5,
+            weightUnit = WeightUnit.KG,
+            backfillDays = 180,
+        )
+        val json = BaselineBackupCodec.encode(listOf(day), prefs, exportedAtMs = 1700000000000L)
+        val decoded = BaselineBackupCodec.decode(json)
+
+        assertEquals(1, decoded.days.size)
+        val out = decoded.days.first()
+        assertEquals(95, out.sleepRemMinutes)
+        assertEquals(85, out.sleepDeepMinutes)
+        assertEquals(93.3, out.sleepEfficiencyPct!!, 0.01)
+        assertEquals(155.0, out.nutritionProteinGrams!!, 0.01)
+        assertEquals(180.0, out.caffeineMg!!, 0.01)
+        assertEquals(97.8, out.spo2Pct!!, 0.01)
+        assertEquals(14.2, out.respiratoryRateBpm!!, 0.01)
+        assertEquals(WeightUnit.KG, decoded.settings.weightUnit)
+        assertEquals(180, decoded.settings.backfillDays)
+        assertEquals(465, decoded.settings.sleepTargetMinutes)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsNonBaselineBackup() {
+        BaselineBackupCodec.decode("""{"app":"Valence","check_ins":[]}""")
+    }
+
+    @Test
+    fun ignoresUnknownFutureFields() {
+        val json = """
+            {
+              "app": "Baseline",
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "futureTopLevelField": true,
+              "dailyMetrics": [
+                {"dateIso": "2026-12-22", "hrvRmssdMs": 58.0, "unknownMetric": 99}
+              ]
+            }
+        """.trimIndent()
+        val decoded = BaselineBackupCodec.decode(json)
+        assertEquals(1, decoded.days.size)
+        assertEquals(58.0, decoded.days.first().hrvRmssdMs!!, 0.001)
+    }
+}

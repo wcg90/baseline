@@ -25,6 +25,9 @@ interface DailyMetricDao {
     @Upsert
     suspend fun upsert(entity: DailyMetricEntity)
 
+    @Query("DELETE FROM daily_metrics WHERE dateIso IN (:dateIsos)")
+    suspend fun deleteByDates(dateIsos: List<String>)
+
     @Query("DELETE FROM daily_metrics")
     suspend fun clearAll()
 }

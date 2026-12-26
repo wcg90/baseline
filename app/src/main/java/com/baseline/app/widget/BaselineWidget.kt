@@ -1,6 +1,7 @@
 package com.baseline.app.widget
 
 import android.content.Context
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -14,6 +15,7 @@ import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -37,6 +39,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.baseline.app.MainActivity
 import com.baseline.app.ui.theme.DarkColorScheme
+import com.baseline.app.ui.theme.LightColorScheme
 import com.baseline.app.ui.theme.RecoveryLow
 import com.baseline.app.ui.theme.RecoveryModerate
 import com.baseline.app.ui.theme.RecoveryOptimal
@@ -50,6 +53,7 @@ class BaselineWidget : GlanceAppWidget() {
             COMPACT_2X1,
             STANDARD_2X2,
             WIDE_3X2,
+            LARGE_4X2,
         ),
     )
 
@@ -61,6 +65,7 @@ class BaselineWidget : GlanceAppWidget() {
                 val size = LocalSize.current
                 val layoutMode = when {
                     size.height < 100.dp -> WidgetLayoutMode.COMPACT_2X1
+                    size.width >= 270.dp -> WidgetLayoutMode.LARGE_4X2
                     size.width >= 200.dp -> WidgetLayoutMode.WIDE_3X2
                     else -> WidgetLayoutMode.STANDARD_2X2
                 }
@@ -70,6 +75,10 @@ class BaselineWidget : GlanceAppWidget() {
                     recoveryPct = prefs[BaselineWidgetState.KEY_RECOVERY_PCT] ?: 0,
                     weightDisplay = prefs[BaselineWidgetState.KEY_WEIGHT_DISPLAY] ?: "—",
                     weeklyDeltaDisplay = prefs[BaselineWidgetState.KEY_WEEKLY_DELTA_DISPLAY] ?: "—",
+                    sleepDisplay = prefs[BaselineWidgetState.KEY_SLEEP_DISPLAY] ?: "—",
+                    strainDisplay = prefs[BaselineWidgetState.KEY_STRAIN_DISPLAY] ?: "—",
+                    strainTargetDisplay = prefs[BaselineWidgetState.KEY_STRAIN_TARGET_DISPLAY].orEmpty(),
+                    stepsDisplay = prefs[BaselineWidgetState.KEY_STEPS_DISPLAY] ?: "—",
                     layoutMode = layoutMode,
                 )
             }
@@ -80,6 +89,7 @@ class BaselineWidget : GlanceAppWidget() {
         private val COMPACT_2X1 = DpSize(110.dp, 56.dp)
         private val STANDARD_2X2 = DpSize(110.dp, 110.dp)
         private val WIDE_3X2 = DpSize(210.dp, 110.dp)
+        private val LARGE_4X2 = DpSize(280.dp, 110.dp)
     }
 }
 
@@ -87,19 +97,24 @@ private enum class WidgetLayoutMode {
     COMPACT_2X1,
     STANDARD_2X2,
     WIDE_3X2,
+    LARGE_4X2,
 }
 
-private val DarkGlanceColors = ColorProviders(
-    light = DarkColorScheme,
+private val AdaptiveFallbackColors = ColorProviders(
+    light = LightColorScheme,
     dark = DarkColorScheme,
 )
 
 @Composable
 private fun BaselineGlanceTheme(content: @Composable () -> Unit) {
-    GlanceTheme(
-        colors = DarkGlanceColors,
-        content = content,
-    )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        GlanceTheme(content = content)
+    } else {
+        GlanceTheme(
+            colors = AdaptiveFallbackColors,
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -109,6 +124,10 @@ private fun BaselineWidgetContent(
     recoveryPct: Int,
     weightDisplay: String,
     weeklyDeltaDisplay: String,
+    sleepDisplay: String,
+    strainDisplay: String,
+    strainTargetDisplay: String,
+    stepsDisplay: String,
     layoutMode: WidgetLayoutMode,
 ) {
     val bucket = BaselineWidgetState.recoveryBucket(hasRecovery, recoveryPct)
@@ -124,11 +143,10 @@ private fun BaselineWidgetContent(
         modifier = GlanceModifier
             .fillMaxSize()
             .cornerRadius(16.dp)
-            .background(GlanceTheme.colors.background)
+            .background(GlanceTheme.colors.widgetBackground)
             .clickable(actionStartActivity<MainActivity>())
             .padding(10.dp),
     ) {
-        // Compact header row
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.Vertical.CenterVertically,
@@ -142,7 +160,7 @@ private fun BaselineWidgetContent(
                     fontWeight = FontWeight.Bold,
                 ),
             )
-            Spacer(modifier = GlanceModifier.defaultWeight())
+            Spacer(modifier = GlanceModifier.width(6.dp))
             Text(
                 text = dateLabel,
                 maxLines = 1,
@@ -152,6 +170,25 @@ private fun BaselineWidgetContent(
                     fontWeight = FontWeight.Medium,
                 ),
             )
+            Spacer(modifier = GlanceModifier.defaultWeight())
+            Box(
+                modifier = GlanceModifier
+                    .cornerRadius(8.dp)
+                    .background(GlanceTheme.colors.surfaceVariant)
+                    .clickable(actionRunCallback<RefreshWidgetActionCallback>())
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "↻",
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurface,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+            }
         }
 
         Spacer(modifier = GlanceModifier.height(6.dp))
@@ -180,29 +217,6 @@ private fun BaselineWidgetContent(
                 }
             }
 
-            WidgetLayoutMode.WIDE_3X2 -> {
-                Row(
-                    modifier = GlanceModifier.fillMaxSize(),
-                    verticalAlignment = Alignment.Vertical.CenterVertically,
-                ) {
-                    RecoveryMetricCard(
-                        hasRecovery = hasRecovery,
-                        recoveryPct = recoveryPct,
-                        statusLabel = statusLabel,
-                        accentColor = accentColor,
-                        compact = false,
-                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
-                    )
-                    Spacer(modifier = GlanceModifier.width(8.dp))
-                    WeightMetricCard(
-                        weightDisplay = weightDisplay,
-                        weeklyDeltaDisplay = weeklyDeltaDisplay,
-                        compact = false,
-                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
-                    )
-                }
-            }
-
             WidgetLayoutMode.STANDARD_2X2 -> {
                 Column(modifier = GlanceModifier.fillMaxSize()) {
                     RecoveryMetricCard(
@@ -222,7 +236,118 @@ private fun BaselineWidgetContent(
                     )
                 }
             }
+
+            WidgetLayoutMode.WIDE_3X2 -> {
+                Row(
+                    modifier = GlanceModifier.fillMaxSize(),
+                    verticalAlignment = Alignment.Vertical.CenterVertically,
+                ) {
+                    RecoveryMetricCard(
+                        hasRecovery = hasRecovery,
+                        recoveryPct = recoveryPct,
+                        statusLabel = statusLabel,
+                        accentColor = accentColor,
+                        compact = false,
+                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
+                    )
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    SmallStatCard(
+                        label = "SLEEP",
+                        value = sleepDisplay,
+                        subtitle = "Strain $strainDisplay",
+                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
+                    )
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    WeightMetricCard(
+                        weightDisplay = weightDisplay,
+                        weeklyDeltaDisplay = weeklyDeltaDisplay,
+                        compact = false,
+                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
+                    )
+                }
+            }
+
+            WidgetLayoutMode.LARGE_4X2 -> {
+                Row(
+                    modifier = GlanceModifier.fillMaxSize(),
+                    verticalAlignment = Alignment.Vertical.CenterVertically,
+                ) {
+                    RecoveryMetricCard(
+                        hasRecovery = hasRecovery,
+                        recoveryPct = recoveryPct,
+                        statusLabel = statusLabel,
+                        accentColor = accentColor,
+                        compact = false,
+                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
+                    )
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    SmallStatCard(
+                        label = "SLEEP",
+                        value = sleepDisplay,
+                        subtitle = "Strain $strainDisplay",
+                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
+                    )
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    SmallStatCard(
+                        label = "STEPS",
+                        value = stepsDisplay,
+                        subtitle = strainTargetDisplay.ifEmpty { "Today" },
+                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
+                    )
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    WeightMetricCard(
+                        weightDisplay = weightDisplay,
+                        weeklyDeltaDisplay = weeklyDeltaDisplay,
+                        compact = false,
+                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun SmallStatCard(
+    label: String,
+    value: String,
+    subtitle: String,
+    modifier: GlanceModifier = GlanceModifier,
+) {
+    Column(
+        modifier = modifier
+            .cornerRadius(12.dp)
+            .background(GlanceTheme.colors.surfaceVariant)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Vertical.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            maxLines = 1,
+            style = TextStyle(
+                color = GlanceTheme.colors.onSurfaceVariant,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
+        Spacer(modifier = GlanceModifier.height(2.dp))
+        Text(
+            text = value,
+            maxLines = 1,
+            style = TextStyle(
+                color = GlanceTheme.colors.onSurface,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+        )
+        Text(
+            text = subtitle,
+            maxLines = 1,
+            style = TextStyle(
+                color = GlanceTheme.colors.onSurfaceVariant,
+                fontSize = 10.sp,
+            ),
+        )
     }
 }
 
@@ -296,7 +421,7 @@ private fun RecoveryMetricCard(
                 maxLines = 1,
                 style = TextStyle(
                     color = accentColor,
-                    fontSize = 26.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                 ),
             )
@@ -338,7 +463,7 @@ private fun WeightMetricCard(
             maxLines = 1,
             style = TextStyle(
                 color = GlanceTheme.colors.onSurface,
-                fontSize = if (compact) 13.sp else 16.sp,
+                fontSize = if (compact) 13.sp else 15.sp,
                 fontWeight = FontWeight.Bold,
             ),
         )
@@ -347,7 +472,7 @@ private fun WeightMetricCard(
             maxLines = 1,
             style = TextStyle(
                 color = GlanceTheme.colors.onSurfaceVariant,
-                fontSize = if (compact) 10.sp else 11.sp,
+                fontSize = if (compact) 10.sp else 10.sp,
             ),
         )
     }
@@ -362,7 +487,7 @@ private fun StatusPill(
     Box(
         modifier = GlanceModifier
             .cornerRadius(8.dp)
-            .background(GlanceTheme.colors.background)
+            .background(GlanceTheme.colors.widgetBackground)
             .padding(
                 horizontal = if (compact) 5.dp else 6.dp,
                 vertical = 2.dp,

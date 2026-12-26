@@ -1,6 +1,7 @@
 package com.baseline.app.data.preferences
 
 import com.baseline.app.domain.LogicalClock
+import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.SleepDebtCalculator
 
 enum class MetricSourceCategory(val label: String) {
@@ -10,6 +11,9 @@ enum class MetricSourceCategory(val label: String) {
     WEIGHT_BODY_COMP("Weight & Body Comp"),
     BLOOD_PRESSURE("Blood Pressure"),
     STEPS("Steps"),
+    SPO2("SpO2"),
+    RESPIRATORY_RATE("Resp Rate"),
+    NUTRITION("Nutrition"),
 }
 
 enum class ExternalSource(val label: String, val fileHint: String) {
@@ -24,12 +28,22 @@ data class BaselinePreferences(
     val discoveredSources: Map<MetricSourceCategory, Set<String>> = emptyMap(),
     val sleepTargetMinutes: Int = SleepDebtCalculator.DEFAULT_TARGET_MINUTES,
     val dayCutoffHour: Int = LogicalClock.DEFAULT_CUTOFF_HOUR,
+    val weightUnit: WeightUnit = WeightUnit.LBS,
+    val backfillDays: Int = DEFAULT_BACKFILL_DAYS,
     val initialBackfillCompleted: Boolean = false,
     val lastSyncEpochMs: Long? = null,
     val morningBriefEnabled: Boolean = true,
     val morningBriefWindowStartHour: Int = 7,
     val morningBriefWindowEndHour: Int = 11,
     val lastBriefSentDateIso: String? = null,
+    val weeklyRecapEnabled: Boolean = false,
+    val lastWeeklyRecapWeekIso: String? = null,
+    val healthAlertsEnabled: Boolean = true,
+    val lastHealthAlertKey: String? = null,
+    val autoBackupUri: String? = null,
+    val autoBackupDisplayName: String? = null,
+    val autoBackupLastExportMs: Long? = null,
+    val autoBackupPermissionLost: Boolean = false,
     val valenceBackupUri: String? = null,
     val valenceDisplayName: String? = null,
     val valenceLastImportedExportMs: Long? = null,
@@ -61,8 +75,15 @@ data class BaselinePreferences(
         ExternalSource.REGIMEN -> regimenPermissionLost
     }
 
+    fun isAutoBackupLinked(): Boolean = !autoBackupUri.isNullOrBlank()
+
     fun preferredPackageFor(category: MetricSourceCategory): String? {
         return sourcePriorities[category]?.takeIf { it.isNotBlank() }
+    }
+
+    companion object {
+        const val DEFAULT_BACKFILL_DAYS = 90
+        val SUPPORTED_BACKFILL_DAYS = listOf(90, 180, 365)
     }
 }
 

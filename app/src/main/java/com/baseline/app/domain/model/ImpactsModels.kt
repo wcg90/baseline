@@ -1,5 +1,20 @@
 package com.baseline.app.domain.model
 
+import com.baseline.app.domain.scoring.ImpactConfidence
+
+enum class ImpactsWindow(val label: String, val days: Int?) {
+    D30("30D", 30),
+    D90("90D", 90),
+    Y1("1Y", 365),
+    ALL("All", null),
+}
+
+enum class HabitOutcomeMetric(val label: String) {
+    RECOVERY("Recovery"),
+    MOOD("Mood"),
+    BLOOD_PRESSURE("BP"),
+}
+
 enum class ImpactCategory(val title: String, val subtitle: String) {
     ALCOHOL(
         title = "Alcohol",
@@ -9,9 +24,25 @@ enum class ImpactCategory(val title: String, val subtitle: String) {
         title = "Activity & Strain",
         subtitle = "Day D activity vs. Day D+1 recovery & sleep",
     ),
+    HIGH_STRAIN(
+        title = "High Strain",
+        subtitle = "Day D strain ≥ 65 vs. Day D+1 recovery & sleep",
+    ),
+    SLEEP_DURATION(
+        title = "Sleep Duration",
+        subtitle = "Night sleep vs. target and same-morning recovery",
+    ),
     SLEEP_TIMING(
         title = "Sleep Timing",
         subtitle = "Bedtime vs. personal circular mean (same morning)",
+    ),
+    CAFFEINE(
+        title = "Caffeine",
+        subtitle = "Day D caffeine (≥ 150 mg) vs. Day D+1 sleep & recovery",
+    ),
+    PROTEIN(
+        title = "Protein",
+        subtitle = "Day D protein (≥ 100 g) vs. Day D+1 recovery & sleep",
     ),
     MOOD_NEXT_DAY(
         title = "Mood → Next-Day Recovery",
@@ -33,6 +64,8 @@ data class ImpactBucket(
     val deltaHrv: Double? = null,
     val deltaRhr: Double? = null,
     val deltaSleepMinutes: Double? = null,
+    val confidence: ImpactConfidence = ImpactConfidence.INSUFFICIENT,
+    val pValue: Double? = null,
 ) {
     val isReady: Boolean
         get() = sampleCount >= minRequired
@@ -55,6 +88,8 @@ data class SameDayMoodBucket(
     val avgEnergy: Double? = null,
     val deltaPleasantness: Double? = null,
     val deltaEnergy: Double? = null,
+    val confidence: ImpactConfidence = ImpactConfidence.INSUFFICIENT,
+    val pValue: Double? = null,
 ) {
     val isReady: Boolean
         get() = sampleCount >= minRequired
@@ -66,11 +101,46 @@ data class SameDayRecoveryMoodAnalysis(
     val pairedDaysCount: Int,
 )
 
+data class HabitBpBucket(
+    val id: String,
+    val label: String,
+    val sampleCount: Int,
+    val minRequired: Int = 5,
+    val isBaseline: Boolean = false,
+    val avgSystolic: Double? = null,
+    val avgDiastolic: Double? = null,
+    val deltaSystolic: Double? = null,
+    val deltaDiastolic: Double? = null,
+    val confidence: ImpactConfidence = ImpactConfidence.INSUFFICIENT,
+    val pValue: Double? = null,
+) {
+    val isReady: Boolean
+        get() = sampleCount >= minRequired
+}
+
+data class HabitMoodOutcome(
+    val notCompletedBucket: SameDayMoodBucket,
+    val completedBucket: SameDayMoodBucket,
+) {
+    val isReady: Boolean
+        get() = completedBucket.isReady && notCompletedBucket.isReady
+}
+
+data class HabitBpOutcome(
+    val notCompletedBucket: HabitBpBucket,
+    val completedBucket: HabitBpBucket,
+) {
+    val isReady: Boolean
+        get() = completedBucket.isReady && notCompletedBucket.isReady
+}
+
 data class HabitImpactResult(
     val habit: HabitInfo,
     val completedBucket: ImpactBucket,
     val notCompletedBucket: ImpactBucket,
     val minRequired: Int = 5,
+    val moodOutcome: HabitMoodOutcome? = null,
+    val bpOutcome: HabitBpOutcome? = null,
 ) {
     /** Two-sided contrast guardrail: BOTH buckets must meet minimum sample size. */
     val isReady: Boolean

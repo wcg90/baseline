@@ -3,12 +3,14 @@ package com.baseline.app.di
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.baseline.app.data.backup.BaselineBackupRepository
 import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.local.BaselineDatabase
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.notifications.MorningBriefEvaluator
+import com.baseline.app.notifications.NotificationSuiteEvaluator
 import com.baseline.app.ui.impacts.ImpactsViewModel
 import com.baseline.app.ui.settings.SettingsViewModel
 import com.baseline.app.ui.today.TodayViewModel
@@ -38,6 +40,14 @@ class AppContainer(context: Context) {
         )
     }
 
+    val baselineBackupRepository: BaselineBackupRepository by lazy {
+        BaselineBackupRepository(
+            context = appContext,
+            baselineRepository = baselineRepository,
+            preferencesRepository = preferencesRepository,
+        )
+    }
+
     val baselineRepository: BaselineRepository by lazy {
         BaselineRepository(
             database = database,
@@ -55,6 +65,14 @@ class AppContainer(context: Context) {
                         preferencesRepository = preferencesRepository,
                     )
                 }
+                runCatching {
+                    NotificationSuiteEvaluator.evaluateAll(
+                        context = appContext,
+                        repository = baselineRepository,
+                        preferencesRepository = preferencesRepository,
+                    )
+                }
+                runCatching { baselineBackupRepository.writeAutoBackupIfLinked() }
             },
         )
     }
@@ -72,7 +90,11 @@ class AppContainer(context: Context) {
                         ) as T
                     }
                     modelClass.isAssignableFrom(TrendsViewModel::class.java) -> {
-                        TrendsViewModel(repository = baselineRepository) as T
+                        TrendsViewModel(
+                            repository = baselineRepository,
+                            preferencesRepository = preferencesRepository,
+                            externalBridgeRepository = externalBridgeRepository,
+                        ) as T
                     }
                     modelClass.isAssignableFrom(ImpactsViewModel::class.java) -> {
                         ImpactsViewModel(
@@ -87,6 +109,7 @@ class AppContainer(context: Context) {
                             preferencesRepository = preferencesRepository,
                             healthConnectManager = healthConnectManager,
                             externalBridgeRepository = externalBridgeRepository,
+                            backupRepository = baselineBackupRepository,
                         ) as T
                     }
                     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

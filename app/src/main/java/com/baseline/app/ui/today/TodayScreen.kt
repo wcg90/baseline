@@ -22,25 +22,39 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.MonitorWeight
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -63,8 +78,15 @@ import com.baseline.app.domain.model.BloodPressureSummary
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.HealthFlagLevel
 import com.baseline.app.domain.model.HealthMonitorItem
+import com.baseline.app.domain.model.HealthMonitorKind
 import com.baseline.app.domain.model.SleepDebtSummary
+import com.baseline.app.domain.model.StrainTargetBand
+import com.baseline.app.domain.model.TodayDetailSheet
+import com.baseline.app.domain.model.TrendSection
 import com.baseline.app.domain.model.WeightTrendSummary
+import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.ui.share.DoctorBpReportGenerator
+import com.baseline.app.ui.theme.BodyFatAmber
 import com.baseline.app.ui.theme.BpCrisis
 import com.baseline.app.ui.theme.BpElevated
 import com.baseline.app.ui.theme.BpNormal
@@ -80,8 +102,11 @@ import com.baseline.app.ui.theme.RecoveryOptimal
 import com.baseline.app.ui.theme.SleepIndigo
 import com.baseline.app.ui.theme.StrainBlue
 import com.baseline.app.ui.theme.WeightTeal
+import kotlinx.coroutines.launch
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
@@ -95,10 +120,16 @@ private val syncTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 fun TodayScreen(
     viewModel: TodayViewModel,
     onOpenSettings: () -> Unit,
+    onOpenTrends: (TrendSection) -> Unit = {},
+    onOpenImpacts: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var activeSheet by remember { mutableStateOf<TodayDetailSheet?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -121,25 +152,65 @@ fun TodayScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = state.logicalToday.format(dateHeaderFormatter),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    state.lastSyncEpochMs?.let { ts ->
-                        val label = Instant.ofEpochMilli(ts)
-                            .atZone(ZoneId.systemDefault())
-                            .format(syncTimeFormatter)
-                        Text(
-                            text = "Synced $label",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { viewModel.stepDate(-1) },
+                                enabled = state.earliestDate != null && state.selectedDate.isAfter(state.earliestDate),
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChevronLeft,
+                                    contentDescription = "Previous day",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Surface(
+                                onClick = { showDatePicker = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Text(
+                                    text = state.selectedDate.format(dateHeaderFormatter),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.stepDate(1) },
+                                enabled = !state.isViewingToday,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChevronRight,
+                                    contentDescription = "Next day",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        if (!state.isViewingToday) {
+                            AssistChip(
+                                onClick = viewModel::jumpToToday,
+                                label = { Text("Today") },
+                            )
+                        } else {
+                            state.lastSyncEpochMs?.let { ts ->
+                                val label = Instant.ofEpochMilli(ts)
+                                    .atZone(ZoneId.systemDefault())
+                                    .format(syncTimeFormatter)
+                                Text(
+                                    text = "Synced $label",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -181,11 +252,14 @@ fun TodayScreen(
                     RecoveryHeroCard(
                         today = state.todayMetric,
                         warmupDaysRemaining = state.warmupDaysRemaining,
+                        onClick = { activeSheet = TodayDetailSheet.Recovery },
                         modifier = Modifier.weight(1.15f),
                     )
                     StrainHeroCard(
                         today = state.todayMetric,
+                        strainTarget = state.strainTarget,
                         warmupDaysRemaining = state.warmupDaysRemaining,
+                        onClick = { activeSheet = TodayDetailSheet.Strain },
                         modifier = Modifier.weight(0.85f),
                     )
                 }
@@ -196,13 +270,17 @@ fun TodayScreen(
                 SleepHeroCard(
                     today = state.todayMetric,
                     sleepDebt = state.sleepDebt,
+                    onClick = { activeSheet = TodayDetailSheet.Sleep },
                 )
             }
 
             // 5-Pill Health Monitor Strip
             if (state.healthMonitor.isNotEmpty()) {
                 item {
-                    HealthMonitorStrip(items = state.healthMonitor)
+                    HealthMonitorStrip(
+                        items = state.healthMonitor,
+                        onSelect = { kind -> activeSheet = TodayDetailSheet.HealthMonitor(kind) },
+                    )
                 }
             }
 
@@ -211,21 +289,102 @@ fun TodayScreen(
                 WeightTrendCard(
                     summary = state.weightTrend,
                     sparkline = state.weightSparklinePoints,
+                    weightUnit = state.weightUnit,
+                    onClick = { activeSheet = TodayDetailSheet.Weight },
                 )
             }
 
             // Blood Pressure 7d/30d Card
             item {
-                BloodPressureCard(summary = state.bloodPressure)
+                BloodPressureCard(
+                    summary = state.bloodPressure,
+                    onClick = { activeSheet = TodayDetailSheet.BloodPressure },
+                )
             }
 
             // Steps & Workouts Card
             item {
-                ActivityCard(today = state.todayMetric)
+                ActivityCard(
+                    today = state.todayMetric,
+                    onClick = { activeSheet = TodayDetailSheet.Activity },
+                )
+            }
+
+            // Optional Nutrition Card (shown only when nutrition/caffeine data exists)
+            if (state.showNutritionCard) {
+                item {
+                    NutritionCard(
+                        today = state.todayMetric,
+                        onClick = { activeSheet = TodayDetailSheet.Nutrition },
+                    )
+                }
             }
 
             item { Spacer(Modifier.height(12.dp)) }
         }
+    }
+
+    if (showDatePicker) {
+        val initialMillis = state.selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val earliestMillis = state.earliestDate?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+        val maxMillis = state.logicalToday.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialMillis,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                    val afterMin = earliestMillis == null || utcTimeMillis >= earliestMillis
+                    return afterMin && utcTimeMillis <= maxMillis
+                }
+            },
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { ms ->
+                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            viewModel.selectDate(picked)
+                        }
+                        showDatePicker = false
+                    },
+                ) {
+                    Text("Select")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            },
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    val currentSheet = activeSheet
+    if (currentSheet != null) {
+        val healthConnectReady =
+            state.healthConnectStatus.availability == HealthConnectAvailability.AVAILABLE &&
+                state.healthConnectStatus.anyGranted
+        TodayDetailBottomSheet(
+            sheet = currentSheet,
+            details = state.details,
+            weightUnit = state.weightUnit,
+            healthConnectReady = healthConnectReady,
+            onDismiss = { activeSheet = null },
+            onOpenTrends = onOpenTrends,
+            onOpenImpacts = onOpenImpacts,
+            onOpenSettings = onOpenSettings,
+            onExportBpPdf = {
+                scope.launch {
+                    DoctorBpReportGenerator.generateAndShare(
+                        context = context,
+                        allDays = state.allDaysForReport,
+                        windowDays = 90,
+                        weightUnit = state.weightUnit,
+                    )
+                }
+            },
+        )
     }
 }
 
@@ -282,6 +441,7 @@ private fun ConnectHealthCard(
 private fun RecoveryHeroCard(
     today: DailyMetricSnapshot?,
     warmupDaysRemaining: Int,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val score = today?.recoveryScore?.roundToInt()
@@ -300,6 +460,7 @@ private fun RecoveryHeroCard(
     }
 
     ElevatedCard(
+        onClick = onClick,
         modifier = modifier.height(176.dp),
         shape = RoundedCornerShape(24.dp),
     ) {
@@ -309,11 +470,18 @@ private fun RecoveryHeroCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "RECOVERY",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "RECOVERY",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CardChevron()
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -382,11 +550,14 @@ private fun RecoveryHeroCard(
 @Composable
 private fun StrainHeroCard(
     today: DailyMetricSnapshot?,
+    strainTarget: StrainTargetBand?,
     warmupDaysRemaining: Int,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strain = today?.strainScore?.roundToInt()
     ElevatedCard(
+        onClick = onClick,
         modifier = modifier.height(176.dp),
         shape = RoundedCornerShape(24.dp),
     ) {
@@ -401,17 +572,21 @@ private fun StrainHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "STRAIN",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Icon(
-                    imageVector = Icons.Outlined.LocalFireDepartment,
-                    contentDescription = null,
-                    tint = StrainBlue,
-                    modifier = Modifier.size(18.dp),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.LocalFireDepartment,
+                        contentDescription = null,
+                        tint = StrainBlue,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "STRAIN",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                CardChevron()
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -435,13 +610,17 @@ private fun StrainHeroCard(
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
-                    text = if (strain == null && warmupDaysRemaining > 0) {
-                        "Warm-up: ${warmupDaysRemaining}d left"
-                    } else {
-                        "vs 60d p90"
+                    text = when {
+                        strain == null && warmupDaysRemaining > 0 -> "Warm-up: ${warmupDaysRemaining}d left"
+                        strainTarget != null -> "Target ${strainTarget.min}–${strainTarget.max}"
+                        else -> "vs 60d p90"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (strainTarget != null && warmupDaysRemaining == 0) {
+                        StrainBlue
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
         }
@@ -452,8 +631,10 @@ private fun StrainHeroCard(
 private fun SleepHeroCard(
     today: DailyMetricSnapshot?,
     sleepDebt: SleepDebtSummary?,
+    onClick: () -> Unit,
 ) {
     ElevatedCard(
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
     ) {
@@ -480,18 +661,24 @@ private fun SleepHeroCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                sleepDebt?.consistencyScore?.let { c ->
-                    Surface(
-                        color = SleepIndigo.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Text(
-                            text = "Consistency $c%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SleepIndigo,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    sleepDebt?.consistencyScore?.let { c ->
+                        Surface(
+                            color = SleepIndigo.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(
+                                text = "Consistency $c%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SleepIndigo,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
                     }
+                    CardChevron()
                 }
             }
 
@@ -544,12 +731,82 @@ private fun SleepHeroCard(
                     )
                 }
             }
+
+            val rem = today?.sleepRemMinutes ?: 0
+            val deep = today?.sleepDeepMinutes ?: 0
+            val light = today?.sleepLightMinutes ?: 0
+            val awake = today?.sleepAwakeMinutes ?: 0
+            val stageTotal = rem + deep + light + awake
+            if (stageTotal > 0) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                    ) {
+                        if (deep > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(deep.toFloat())
+                                    .fillMaxSize()
+                                    .background(Color(0xFF4338CA)),
+                            )
+                        }
+                        if (rem > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(rem.toFloat())
+                                    .fillMaxSize()
+                                    .background(Color(0xFF8B5CF6)),
+                            )
+                        }
+                        if (light > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(light.toFloat())
+                                    .fillMaxSize()
+                                    .background(Color(0xFF818CF8)),
+                            )
+                        }
+                        if (awake > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(awake.toFloat())
+                                    .fillMaxSize()
+                                    .background(Color(0xFFE0A422)),
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Deep ${UnitConverter.formatDurationMinutes(deep)} · REM ${UnitConverter.formatDurationMinutes(rem)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        today?.sleepEfficiencyPct?.let { eff ->
+                            Text(
+                                text = "Eff ${eff.roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SleepIndigo,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun HealthMonitorStrip(items: List<HealthMonitorItem>) {
+private fun HealthMonitorStrip(
+    items: List<HealthMonitorItem>,
+    onSelect: (HealthMonitorKind) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = "HEALTH MONITOR",
@@ -568,6 +825,7 @@ private fun HealthMonitorStrip(items: List<HealthMonitorItem>) {
                     HealthFlagLevel.INSUFFICIENT_DATA -> FlagMuted
                 }
                 Surface(
+                    onClick = { onSelect(item.kind) },
                     shape = RoundedCornerShape(18.dp),
                     color = badgeColor.copy(alpha = 0.12f),
                     tonalElevation = 1.dp,
@@ -617,8 +875,11 @@ private fun HealthMonitorStrip(items: List<HealthMonitorItem>) {
 private fun WeightTrendCard(
     summary: WeightTrendSummary?,
     sparkline: List<Pair<Double?, Double?>>,
+    weightUnit: WeightUnit,
+    onClick: () -> Unit,
 ) {
     ElevatedCard(
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
     ) {
@@ -645,19 +906,25 @@ private fun WeightTrendCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                summary?.weeklyRateKg?.let { rate ->
-                    Surface(
-                        color = WeightTeal.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Text(
-                            text = UnitConverter.formatWeeklyLbsRate(rate),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = WeightTeal,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    summary?.weeklyRateKg?.let { rate ->
+                        Surface(
+                            color = WeightTeal.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(
+                                text = UnitConverter.formatWeeklyWeightRate(rate, weightUnit),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WeightTeal,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
                     }
+                    CardChevron()
                 }
             }
 
@@ -668,12 +935,12 @@ private fun WeightTrendCard(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = summary?.latestEwmaKg?.let { UnitConverter.formatLbs(it) } ?: "—",
+                        text = summary?.latestEwmaKg?.let { UnitConverter.formatWeight(it, weightUnit) } ?: "—",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                     )
                     val subtitle = buildList {
-                        summary?.latestRawKg?.let { add("Raw ${UnitConverter.formatLbs(it)}") }
+                        summary?.latestRawKg?.let { add("Raw ${UnitConverter.formatWeight(it, weightUnit)}") }
                         summary?.latestBodyFatPct?.let { add(String.format(Locale.US, "%.1f%% BF", it)) }
                     }.joinToString(" · ").ifEmpty { "No weigh-ins yet" }
                     Text(
@@ -740,7 +1007,10 @@ private fun MiniWeightSparkline(
 }
 
 @Composable
-private fun BloodPressureCard(summary: BloodPressureSummary?) {
+private fun BloodPressureCard(
+    summary: BloodPressureSummary?,
+    onClick: () -> Unit,
+) {
     val zoneColor = when (summary?.zone) {
         AhaBloodPressureZone.NORMAL -> BpNormal
         AhaBloodPressureZone.ELEVATED -> BpElevated
@@ -751,6 +1021,7 @@ private fun BloodPressureCard(summary: BloodPressureSummary?) {
     }
 
     ElevatedCard(
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.elevatedCardColors(
@@ -784,19 +1055,25 @@ private fun BloodPressureCard(summary: BloodPressureSummary?) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                summary?.zone?.let { z ->
-                    Surface(
-                        color = zoneColor.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Text(
-                            text = "AHA ${z.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = zoneColor,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    summary?.zone?.let { z ->
+                        Surface(
+                            color = zoneColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(
+                                text = "AHA ${z.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = zoneColor,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
                     }
+                    CardChevron()
                 }
             }
 
@@ -842,62 +1119,171 @@ private fun BpStatBlock(label: String, sys: Double?, dia: Double?, readings: Int
 }
 
 @Composable
-private fun ActivityCard(today: DailyMetricSnapshot?) {
+private fun ActivityCard(
+    today: DailyMetricSnapshot?,
+    onClick: () -> Unit,
+) {
     ElevatedCard(
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.DirectionsWalk,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                Text(
+                    text = "ACTIVITY",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Column {
-                    Text(
-                        text = today?.steps?.let { UnitConverter.formatNumber(it) } ?: "—",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "Steps today",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                CardChevron()
             }
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.FitnessCenter,
-                    contentDescription = null,
-                    tint = StrainBlue,
-                )
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = today?.workoutMinutes?.let { UnitConverter.formatDurationMinutes(it) } ?: "0m",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.DirectionsWalk,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
                     )
-                    Text(
-                        text = "${today?.workoutCount ?: 0} workouts",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Column {
+                        Text(
+                            text = today?.steps?.let { UnitConverter.formatNumber(it) } ?: "—",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Steps today",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FitnessCenter,
+                        contentDescription = null,
+                        tint = StrainBlue,
                     )
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = today?.workoutMinutes?.let { UnitConverter.formatDurationMinutes(it) } ?: "0m",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${today?.workoutCount ?: 0} workouts",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun NutritionCard(
+    today: DailyMetricSnapshot?,
+    onClick: () -> Unit,
+) {
+    ElevatedCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Restaurant,
+                        contentDescription = null,
+                        tint = BodyFatAmber,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "NUTRITION",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                CardChevron()
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = today?.nutritionCaloriesKcal?.roundToInt()?.let { "$it kcal" } ?: "—",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    val macros = buildList {
+                        today?.nutritionProteinGrams?.let { add("P ${it.roundToInt()}g") }
+                        today?.nutritionCarbsGrams?.let { add("C ${it.roundToInt()}g") }
+                        today?.nutritionFatGrams?.let { add("F ${it.roundToInt()}g") }
+                    }.joinToString(" · ").ifEmpty { "No macros logged" }
+                    Text(
+                        text = macros,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                today?.caffeineMg?.takeIf { it > 0.0 }?.let { mg ->
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "${mg.roundToInt()} mg",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Caffeine",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardChevron() {
+    Icon(
+        imageVector = Icons.Outlined.ChevronRight,
+        contentDescription = "Open details",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier.size(16.dp),
+    )
 }

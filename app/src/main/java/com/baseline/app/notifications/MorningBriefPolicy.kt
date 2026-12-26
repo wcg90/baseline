@@ -2,8 +2,12 @@ package com.baseline.app.notifications
 
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.HealthFlagLevel
+import com.baseline.app.domain.model.HealthMonitorItem
 import com.baseline.app.domain.model.SleepDebtSummary
+import com.baseline.app.domain.model.StrainTargetBand
 import com.baseline.app.domain.model.WeightTrendSummary
+import com.baseline.app.domain.model.WeightUnit
 import java.time.LocalTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -32,6 +36,9 @@ object MorningBriefPolicy {
         today: DailyMetricSnapshot,
         sleepDebt: SleepDebtSummary?,
         weightSummary: WeightTrendSummary?,
+        weightUnit: WeightUnit = WeightUnit.LBS,
+        strainTarget: StrainTargetBand? = null,
+        healthAlerts: List<HealthMonitorItem> = emptyList(),
     ): Pair<String, String> {
         val recoveryText = today.recoveryScore?.roundToInt()?.let { "Recovery $it%" }
             ?: "Morning Brief"
@@ -47,6 +54,7 @@ object MorningBriefPolicy {
             }
             today.hrvRmssdMs?.let { add("HRV ${it.roundToInt()} ms") }
             today.restingHrBpm?.let { add("RHR ${it.roundToInt()} bpm") }
+            strainTarget?.let { add("Target Strain ${it.min}–${it.max}") }
             sleepDebt?.let { debt ->
                 if (debt.validDaysCount > 0 && debt.debtMinutes7d > 30) {
                     add("${UnitConverter.formatDurationMinutes(debt.debtMinutes7d)} debt")
@@ -55,8 +63,16 @@ object MorningBriefPolicy {
                 }
             }
             weightSummary?.latestEwmaKg?.let { ewmaKg ->
-                val delta = weightSummary.weeklyRateKg?.let { " (${UnitConverter.formatWeeklyLbsRate(it)})" }.orEmpty()
-                add("${UnitConverter.formatLbs(ewmaKg)}$delta")
+                val delta = weightSummary.weeklyRateKg?.let {
+                    " (${UnitConverter.formatWeeklyWeightRate(it, weightUnit)})"
+                }.orEmpty()
+                add("${UnitConverter.formatWeight(ewmaKg, weightUnit)}$delta")
+            }
+            val alertLabels = healthAlerts
+                .filter { it.flag == HealthFlagLevel.ALERT }
+                .map { it.kind.label }
+            if (alertLabels.isNotEmpty()) {
+                add("⚠ Alert: ${alertLabels.joinToString(", ")}")
             }
         }
         val body = parts.joinToString(" · ").ifEmpty { "Your overnight metrics are ready." }

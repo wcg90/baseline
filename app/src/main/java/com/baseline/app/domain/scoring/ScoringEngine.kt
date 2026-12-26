@@ -7,6 +7,9 @@ import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.HealthFlagLevel
 import com.baseline.app.domain.model.HealthMonitorItem
 import com.baseline.app.domain.model.HealthMonitorKind
+import com.baseline.app.domain.model.StrainTargetBand
+import com.baseline.app.domain.model.StrainTargetZone
+import com.baseline.app.domain.model.WeightUnit
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
@@ -69,7 +72,13 @@ object ScoringEngine {
         val sleepToday = today.sleepMinutes?.takeIf { it > 0 }?.toDouble()
         if (sleepToday != null && sleepBaseline != null) {
             val sigma = max(sleepBaseline.stdDev, 30.0)
-            val z = (sleepToday - sleepTargetMinutes.toDouble()) / sigma
+            val durationZ = (sleepToday - sleepTargetMinutes.toDouble()) / sigma
+            val qualityZ = computeSleepQualityZ(today, prior60Days)
+            val z = if (qualityZ != null) {
+                0.65 * durationZ + 0.35 * qualityZ
+            } else {
+                durationZ
+            }
             weightedSum += WEIGHT_SLEEP * z
             totalWeight += WEIGHT_SLEEP
         }
@@ -77,6 +86,61 @@ object ScoringEngine {
         if (totalWeight <= 0.0) return null
         val compositeZ = weightedSum / totalWeight
         return (RECOVERY_CENTER + RECOVERY_Z_SCALE * compositeZ).coerceIn(0.0, 100.0)
+    }
+
+    /**
+     * Computes a z-score for sleep quality blending sleep efficiency (%) and
+     * restorative share ((REM + Deep) / total sleep %) when stage data exists.
+     * Falls back to population benchmarks (eff 85±5%, restorative 40±8%) until
+     * 7 prior days of personal history accumulate.
+     */
+    fun computeSleepQualityZ(
+        today: DailyMetricSnapshot,
+        prior60Days: List<DailyMetricSnapshot>,
+    ): Double? {
+        val zParts = ArrayList<Double>(2)
+
+        val effToday = today.sleepEfficiencyPct?.takeIf { it in 1.0..100.0 }
+        if (effToday != null) {
+            val effHistory = prior60Days.mapNotNull { it.sleepEfficiencyPct?.takeIf { e -> e in 1.0..100.0 } }
+            val effBase = RollingStats.computeBaseline(effHistory)
+            val z = if (effBase != null) {
+                (effToday - effBase.mean) / max(effBase.stdDev, 3.0)
+            } else {
+                (effToday - 85.0) / 5.0
+            }
+            zParts.add(z.coerceIn(-3.0, 3.0))
+        }
+
+        val restToday = restorativePct(today)
+        if (restToday != null) {
+            val restHistory = prior60Days.mapNotNull(::restorativePct)
+            val restBase = RollingStats.computeBaseline(restHistory)
+            val z = if (restBase != null) {
+                (restToday - restBase.mean) / max(restBase.stdDev, 4.0)
+            } else {
+                (restToday - 40.0) / 8.0
+            }
+            zParts.add(z.coerceIn(-3.0, 3.0))
+        }
+
+        return if (zParts.isNotEmpty()) zParts.average() else null
+    }
+
+    fun restorativePct(snapshot: DailyMetricSnapshot): Double? {
+        val total = snapshot.sleepMinutes?.takeIf { it > 0 } ?: return null
+        val rem = snapshot.sleepRemMinutes ?: return null
+        val deep = snapshot.sleepDeepMinutes ?: return null
+        return (((rem + deep).toDouble() / total.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+    }
+
+    fun computeStrainTarget(recoveryScore: Double?): StrainTargetBand? {
+        val rec = recoveryScore ?: return null
+        return when {
+            rec >= 67.0 -> StrainTargetBand(65, 90, StrainTargetZone.HIGH, "65–90 · Push")
+            rec >= 34.0 -> StrainTargetBand(40, 65, StrainTargetZone.MODERATE, "40–65 · Steady")
+            else -> StrainTargetBand(10, 40, StrainTargetZone.RECOVERY, "10–40 · Light")
+        }
     }
 
     /**
@@ -128,14 +192,15 @@ object ScoringEngine {
     }
 
     /**
-     * Evaluates HRV, RHR, Sleep, Blood Pressure, and Weight against their 60-day baselines.
-     * `< 1.5 SD` = Normal, `1.5–2.0 SD` = Watch, `> 2.0 SD` = Alert.
+     * Evaluates HRV, RHR, Sleep, Blood Pressure, Weight, and (when present) SpO2 & Respiratory Rate
+     * against their 60-day baselines. `< 1.5 SD` = Normal, `1.5–2.0 SD` = Watch, `> 2.0 SD` = Alert.
      */
     fun computeHealthMonitor(
         today: DailyMetricSnapshot,
         prior60Days: List<DailyMetricSnapshot>,
+        weightUnit: WeightUnit = WeightUnit.LBS,
     ): List<HealthMonitorItem> {
-        return listOf(
+        val items = mutableListOf(
             evaluateScalar(
                 kind = HealthMonitorKind.HRV,
                 todayValue = today.hrvRmssdMs,
@@ -169,12 +234,38 @@ object ScoringEngine {
                 todayValue = today.ewmaWeightKg ?: today.weightKg,
                 historyValues = prior60Days.mapNotNull { it.ewmaWeightKg ?: it.weightKg },
                 minSigma = 0.2,
-                formatValue = { UnitConverter.formatLbs(it) },
+                formatValue = { UnitConverter.formatWeight(it, weightUnit) },
                 formatDelta = { deltaKg ->
-                    UnitConverter.formatSigned(UnitConverter.kgToLbs(deltaKg), 1, "lbs")
+                    UnitConverter.formatSignedWeightDelta(deltaKg, weightUnit, 1)
                 },
             ),
         )
+
+        if (today.spo2Pct != null || prior60Days.any { it.spo2Pct != null }) {
+            items.add(
+                evaluateScalar(
+                    kind = HealthMonitorKind.SPO2,
+                    todayValue = today.spo2Pct,
+                    historyValues = prior60Days.mapNotNull { it.spo2Pct },
+                    minSigma = 0.5,
+                    formatValue = { String.format(Locale.US, "%.1f%%", it) },
+                    formatDelta = { UnitConverter.formatSigned(it, 1, "%") },
+                ),
+            )
+        }
+        if (today.respiratoryRateBpm != null || prior60Days.any { it.respiratoryRateBpm != null }) {
+            items.add(
+                evaluateScalar(
+                    kind = HealthMonitorKind.RESPIRATORY_RATE,
+                    todayValue = today.respiratoryRateBpm,
+                    historyValues = prior60Days.mapNotNull { it.respiratoryRateBpm },
+                    minSigma = 0.5,
+                    formatValue = { String.format(Locale.US, "%.1f br/m", it) },
+                    formatDelta = { UnitConverter.formatSigned(it, 1, "br/m") },
+                ),
+            )
+        }
+        return items
     }
 
     private fun evaluateScalar(

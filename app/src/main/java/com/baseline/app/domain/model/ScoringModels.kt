@@ -25,6 +25,17 @@ data class DailyMetricSnapshot(
     val bpPmDiastolicAvg: Double? = null,
     val alcoholDrinks: Double? = null,
     val nutritionCaloriesKcal: Double? = null,
+    val sleepRemMinutes: Int? = null,
+    val sleepDeepMinutes: Int? = null,
+    val sleepLightMinutes: Int? = null,
+    val sleepAwakeMinutes: Int? = null,
+    val sleepEfficiencyPct: Double? = null,
+    val nutritionProteinGrams: Double? = null,
+    val nutritionCarbsGrams: Double? = null,
+    val nutritionFatGrams: Double? = null,
+    val caffeineMg: Double? = null,
+    val spo2Pct: Double? = null,
+    val respiratoryRateBpm: Double? = null,
     val recoveryScore: Double? = null,
     val strainScore: Double? = null,
     val ewmaWeightKg: Double? = null,
@@ -33,6 +44,24 @@ data class DailyMetricSnapshot(
     val date: LocalDate
         get() = LocalDate.parse(dateIso)
 }
+
+enum class WeightUnit(val label: String) {
+    LBS("lbs"),
+    KG("kg"),
+}
+
+enum class StrainTargetZone(val label: String) {
+    RECOVERY("Recover"),
+    MODERATE("Steady"),
+    HIGH("Push"),
+}
+
+data class StrainTargetBand(
+    val min: Int,
+    val max: Int,
+    val zone: StrainTargetZone,
+    val label: String,
+)
 
 data class RollingBaseline(
     val mean: Double,
@@ -54,6 +83,8 @@ enum class HealthMonitorKind(val label: String) {
     SLEEP("Sleep"),
     BLOOD_PRESSURE("BP"),
     WEIGHT("Weight"),
+    SPO2("SpO2"),
+    RESPIRATORY_RATE("Resp Rate"),
 }
 
 data class HealthMonitorItem(

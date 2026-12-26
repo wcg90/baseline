@@ -13,12 +13,22 @@ import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.HabitLogDay
 import com.baseline.app.domain.model.MoodDaySnapshot
+import com.baseline.app.domain.model.WeightUnit
 import java.time.LocalDate
 import java.util.Locale
 
 enum class GeminiExportRange(val label: String, val days: Int) {
+    D14("14D", 14),
     D30("30D", 30),
     D90("90D", 90),
+    D180("180D", 180),
+}
+
+enum class GeminiPromptPreset(val label: String) {
+    GENERAL("General"),
+    SLEEP_AUDIT("Sleep Audit"),
+    WEIGHT_NUTRITION("Weight & Nutrition"),
+    BP_REVIEW("BP Review"),
 }
 
 data class ExternalCsvContext(
@@ -38,26 +48,70 @@ object GeminiShareLauncher {
         days: List<DailyMetricSnapshot>,
         range: GeminiExportRange = GeminiExportRange.D30,
         externalContext: ExternalCsvContext = ExternalCsvContext(),
+        preset: GeminiPromptPreset = GeminiPromptPreset.GENERAL,
+        weightUnit: WeightUnit = WeightUnit.LBS,
+        impactsSummaryLines: List<String> = emptyList(),
     ): String {
         val slice = days.sortedBy { it.date }.takeLast(range.days)
         val sb = StringBuilder()
-        sb.appendLine("Analyze my last ${slice.size} days of health metrics from Baseline (offline Android dashboard).")
         val extras = buildList {
             if (externalContext.valenceLinked) add("Valence mood")
             if (externalContext.regimenLinked) add("Regimen habit completion")
         }
         val extraPhrase = if (extras.isNotEmpty()) ", plus ${extras.joinToString(" and ")}" else ""
-        sb.appendLine("Summarize recovery trends, sleep debt, HRV/RHR deviations, EWMA weight velocity (lbs/wk), BP AHA zones, and alcohol/activity impacts on next-day recovery$extraPhrase.")
+
+        sb.appendLine("Analyze my last ${slice.size} days of health metrics from Baseline (offline Android dashboard).")
+        val instruction = when (preset) {
+            GeminiPromptPreset.GENERAL ->
+                "Summarize recovery trends, sleep debt, HRV/RHR deviations, EWMA weight velocity (${weightUnit.label}/wk), BP AHA zones, and alcohol/activity impacts on next-day recovery$extraPhrase."
+            GeminiPromptPreset.SLEEP_AUDIT ->
+                "Run a focused sleep audit: duration vs. consistency, sleep efficiency and REM/Deep stages (if present), caffeine/alcohol effects, and 3 concrete steps to reduce sleep debt$extraPhrase."
+            GeminiPromptPreset.WEIGHT_NUTRITION ->
+                "Review my EWMA weight trend (${weightUnit.label}/wk), body fat %, calorie/macro intake (protein/carbs/fat if present), and activity energy balance. Highlight sustainability and practical adjustments$extraPhrase."
+            GeminiPromptPreset.BP_REVIEW ->
+                "Review my blood pressure trends, AHA categories, variability across days, and potential correlations with sleep, alcohol, RHR/HRV, and activity$extraPhrase. Frame questions I can ask my clinician."
+        }
+        sb.appendLine(instruction)
+
+        if (impactsSummaryLines.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("# Key Impacts")
+            impactsSummaryLines.forEach { sb.appendLine("- $it") }
+        }
         sb.appendLine()
 
+        val includeSleepStages = slice.any { (it.sleepRemMinutes ?: 0) > 0 || (it.sleepDeepMinutes ?: 0) > 0 }
+        val includeSleepEff = slice.any { it.sleepEfficiencyPct != null }
+        val includeSpo2 = slice.any { it.spo2Pct != null }
+        val includeResp = slice.any { it.respiratoryRateBpm != null }
+        val includeNutrition = slice.any {
+            it.nutritionCaloriesKcal != null || it.nutritionProteinGrams != null ||
+                it.nutritionCarbsGrams != null || it.nutritionFatGrams != null || it.caffeineMg != null
+        }
+
+        val unitTag = weightUnit.label
         val headerCols = buildList {
             addAll(
                 listOf(
                     "date", "recovery_pct", "strain_pct", "hrv_ms", "rhr_bpm", "sleep_min",
-                    "steps", "active_kcal", "workout_min", "weight_lbs", "ewma_weight_lbs",
+                    "steps", "active_kcal", "workout_min", "weight_$unitTag", "ewma_weight_$unitTag",
                     "body_fat_pct", "bp_sys", "bp_dia", "alcohol_drinks",
                 ),
             )
+            if (includeSleepStages) {
+                add("sleep_rem_min")
+                add("sleep_deep_min")
+            }
+            if (includeSleepEff) add("sleep_eff_pct")
+            if (includeSpo2) add("spo2_pct")
+            if (includeResp) add("resp_rate_bpm")
+            if (includeNutrition) {
+                add("nutrition_kcal")
+                add("protein_g")
+                add("carbs_g")
+                add("fat_g")
+                add("caffeine_mg")
+            }
             if (externalContext.valenceLinked) {
                 add("mood_pleasantness")
                 add("mood_energy")
@@ -79,13 +133,27 @@ object GeminiShareLauncher {
                 add(d.steps?.toString().orEmpty())
                 add(d.activeCaloriesKcal.fmt(0))
                 add(d.workoutMinutes?.toString().orEmpty())
-                add(d.weightKg?.let { UnitConverter.kgToLbs(it) }.fmt(1))
-                add(d.ewmaWeightKg?.let { UnitConverter.kgToLbs(it) }.fmt(1))
+                add(d.weightKg?.let { UnitConverter.convertWeight(it, weightUnit) }.fmt(1))
+                add(d.ewmaWeightKg?.let { UnitConverter.convertWeight(it, weightUnit) }.fmt(1))
                 add(d.bodyFatPct.fmt(1))
                 add(d.bpSystolicAvg.fmt(0))
                 add(d.bpDiastolicAvg.fmt(0))
                 add(d.alcoholDrinks.fmt(1))
 
+                if (includeSleepStages) {
+                    add(d.sleepRemMinutes?.toString().orEmpty())
+                    add(d.sleepDeepMinutes?.toString().orEmpty())
+                }
+                if (includeSleepEff) add(d.sleepEfficiencyPct.fmt(0))
+                if (includeSpo2) add(d.spo2Pct.fmt(1))
+                if (includeResp) add(d.respiratoryRateBpm.fmt(1))
+                if (includeNutrition) {
+                    add(d.nutritionCaloriesKcal.fmt(0))
+                    add(d.nutritionProteinGrams.fmt(0))
+                    add(d.nutritionCarbsGrams.fmt(0))
+                    add(d.nutritionFatGrams.fmt(0))
+                    add(d.caffeineMg.fmt(0))
+                }
                 if (externalContext.valenceLinked) {
                     val mood = externalContext.moodsByDate[d.dateIso]
                     add(mood?.avgPleasantness.fmt(2))

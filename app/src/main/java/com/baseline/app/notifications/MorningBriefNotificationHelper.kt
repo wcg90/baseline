@@ -16,7 +16,12 @@ import com.baseline.app.R
 
 object MorningBriefNotificationHelper {
     const val CHANNEL_ID = "morning_brief"
-    private const val NOTIFICATION_ID = 2001
+    const val CHANNEL_WEEKLY_RECAP = "weekly_recap"
+    const val CHANNEL_HEALTH_ALERTS = "health_alerts"
+
+    private const val NOTIFICATION_ID_BRIEF = 2001
+    private const val NOTIFICATION_ID_RECAP = 2002
+    private const val NOTIFICATION_ID_ALERT = 2003
 
     fun hasPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -30,43 +35,104 @@ object MorningBriefNotificationHelper {
     }
 
     fun ensureChannel(context: Context) {
+        ensureChannels(context)
+    }
+
+    fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Morning Brief",
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = "Daily recovery and sleep summary after overnight sleep lands."
-        }
-        manager.createNotificationChannel(channel)
+        manager.createNotificationChannels(
+            listOf(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "Morning Brief",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "Daily recovery, strain target, and sleep summary after overnight sleep lands."
+                },
+                NotificationChannel(
+                    CHANNEL_WEEKLY_RECAP,
+                    "Weekly Recap",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "Sunday recap summarizing your weekly recovery, sleep balance, and weight trend."
+                },
+                NotificationChannel(
+                    CHANNEL_HEALTH_ALERTS,
+                    "Health Alerts",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Alerts when a vital deviates >2σ from baseline or BP enters Stage 2 / Crisis."
+                },
+            ),
+        )
     }
 
     fun showBrief(context: Context, title: String, body: String): Boolean {
+        return showNotification(
+            context = context,
+            channelId = CHANNEL_ID,
+            notificationId = NOTIFICATION_ID_BRIEF,
+            title = title,
+            body = body,
+            priority = NotificationCompat.PRIORITY_DEFAULT,
+        )
+    }
+
+    fun showWeeklyRecap(context: Context, title: String, body: String): Boolean {
+        return showNotification(
+            context = context,
+            channelId = CHANNEL_WEEKLY_RECAP,
+            notificationId = NOTIFICATION_ID_RECAP,
+            title = title,
+            body = body,
+            priority = NotificationCompat.PRIORITY_DEFAULT,
+        )
+    }
+
+    fun showHealthAlert(context: Context, title: String, body: String): Boolean {
+        return showNotification(
+            context = context,
+            channelId = CHANNEL_HEALTH_ALERTS,
+            notificationId = NOTIFICATION_ID_ALERT,
+            title = title,
+            body = body,
+            priority = NotificationCompat.PRIORITY_HIGH,
+        )
+    }
+
+    private fun showNotification(
+        context: Context,
+        channelId: String,
+        notificationId: Int,
+        title: String,
+        body: String,
+        priority: Int,
+    ): Boolean {
         if (!hasPermission(context)) return false
-        ensureChannel(context)
+        ensureChannels(context)
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            0,
+            notificationId,
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(priority)
             .build()
 
         return runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
             true
         }.getOrDefault(false)
     }

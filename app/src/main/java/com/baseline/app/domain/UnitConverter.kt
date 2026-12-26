@@ -1,5 +1,6 @@
 package com.baseline.app.domain
 
+import com.baseline.app.domain.model.WeightUnit
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -16,6 +17,30 @@ object UnitConverter {
     fun kgToLbs(kg: Double): Double = kg * KG_TO_LBS
 
     fun lbsToKg(lbs: Double): Double = lbs / KG_TO_LBS
+
+    fun convertWeight(kg: Double, unit: WeightUnit): Double = when (unit) {
+        WeightUnit.LBS -> kgToLbs(kg)
+        WeightUnit.KG -> kg
+    }
+
+    fun formatWeight(kg: Double, unit: WeightUnit, decimals: Int = 1): String {
+        val value = convertWeight(kg, unit)
+        return String.format(Locale.US, "%.${decimals}f %s", value, unit.label)
+    }
+
+    fun formatWeightValue(kg: Double, unit: WeightUnit, decimals: Int = 1): String {
+        return String.format(Locale.US, "%.${decimals}f", convertWeight(kg, unit))
+    }
+
+    fun formatWeeklyWeightRate(kgPerWeek: Double, unit: WeightUnit): String {
+        val rate = convertWeight(kgPerWeek, unit)
+        val sign = if (rate >= 0.0) "+" else "-"
+        return String.format(Locale.US, "%s%.2f %s/wk", sign, abs(rate), unit.label)
+    }
+
+    fun formatSignedWeightDelta(deltaKg: Double, unit: WeightUnit, decimals: Int = 1): String {
+        return formatSigned(convertWeight(deltaKg, unit), decimals, unit.label)
+    }
 
     fun formatLbs(kg: Double, decimals: Int = 1): String {
         val lbs = kgToLbs(kg)

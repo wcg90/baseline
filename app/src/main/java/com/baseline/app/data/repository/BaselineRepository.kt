@@ -63,7 +63,7 @@ class BaselineRepository(
             val zoneId = ZoneId.systemDefault()
             val today = LogicalClock.logicalDate(LocalDateTime.now(zoneId), prefs.dayCutoffHour)
             val isFullBackfill = forceFullBackfill || !prefs.initialBackfillCompleted
-            val lookbackDays = if (isFullBackfill) BACKFILL_DAYS else INCREMENTAL_DAYS
+            val lookbackDays = if (isFullBackfill) prefs.backfillDays else INCREMENTAL_DAYS
             val startDate = today.minusDays(lookbackDays - 1L)
             val nowMs = System.currentTimeMillis()
 
@@ -83,14 +83,32 @@ class BaselineRepository(
                 val existingByDate = dao.getAll()
                     .associate { LocalDate.parse(it.dateIso) to it.toSnapshot() }
                     .toMutableMap()
+                val datesToDelete = mutableListOf<String>()
 
-                for ((date, incoming) in result.snapshotsByDate) {
+                val windowDays = generateSequence(startDate) { d ->
+                    d.plusDays(1).takeIf { !it.isAfter(today) }
+                }
+                for (date in windowDays) {
                     val existing = existingByDate[date]
-                    existingByDate[date] = if (existing == null) {
-                        incoming
+                    val incoming = result.snapshotsByDate[date]
+                    if (existing == null && incoming == null) continue
+                    val merged = SnapshotMergePolicy.mergeForSyncedWindow(
+                        existing = existing,
+                        incoming = incoming,
+                        syncedPermissions = result.syncedPermissions,
+                        dateIso = date.toString(),
+                        nowEpochMs = nowMs,
+                    )
+                    if (merged == null) {
+                        existingByDate.remove(date)
+                        if (existing != null) datesToDelete.add(date.toString())
                     } else {
-                        mergeSnapshot(existing, incoming)
+                        existingByDate[date] = merged
                     }
+                }
+
+                if (datesToDelete.isNotEmpty()) {
+                    dao.deleteByDates(datesToDelete)
                 }
 
                 val recomputed = ScoringEngine.recomputeSeries(
@@ -123,6 +141,27 @@ class BaselineRepository(
         }
     }
 
+    suspend fun restoreSnapshots(snapshots: List<DailyMetricSnapshot>) = syncMutex.withLock {
+        val prefs = preferencesRepository.preferencesFlow.first()
+        withContext(Dispatchers.IO) {
+            val merged = dao.getAll()
+                .associate { LocalDate.parse(it.dateIso) to it.toSnapshot() }
+                .toMutableMap()
+            for (incoming in snapshots) {
+                val date = runCatching { LocalDate.parse(incoming.dateIso) }.getOrNull() ?: continue
+                merged[date] = incoming
+            }
+            val recomputed = ScoringEngine.recomputeSeries(
+                sortedDays = merged.values.toList(),
+                sleepTargetMinutes = prefs.sleepTargetMinutes,
+            )
+            if (recomputed.isNotEmpty()) {
+                dao.upsertAll(recomputed.map { DailyMetricEntity.fromSnapshot(it) })
+            }
+        }
+        runCatching { onSyncCompleted() }
+    }
+
     suspend fun recomputeScoresOnly() = withContext(Dispatchers.IO) {
         val prefs = preferencesRepository.preferencesFlow.first()
         val existing = dao.getAll().map { it.toSnapshot() }
@@ -131,34 +170,6 @@ class BaselineRepository(
         dao.upsertAll(recomputed.map { DailyMetricEntity.fromSnapshot(it) })
         runCatching { onSyncCompleted() }
     }
-
-    private fun mergeSnapshot(
-        existing: DailyMetricSnapshot,
-        incoming: DailyMetricSnapshot,
-    ): DailyMetricSnapshot = existing.copy(
-        hrvRmssdMs = incoming.hrvRmssdMs ?: existing.hrvRmssdMs,
-        restingHrBpm = incoming.restingHrBpm ?: existing.restingHrBpm,
-        sleepMinutes = incoming.sleepMinutes ?: existing.sleepMinutes,
-        sleepStartEpochMs = incoming.sleepStartEpochMs ?: existing.sleepStartEpochMs,
-        sleepEndEpochMs = incoming.sleepEndEpochMs ?: existing.sleepEndEpochMs,
-        steps = incoming.steps ?: existing.steps,
-        activeCaloriesKcal = incoming.activeCaloriesKcal ?: existing.activeCaloriesKcal,
-        workoutMinutes = incoming.workoutMinutes ?: existing.workoutMinutes,
-        workoutCount = incoming.workoutCount ?: existing.workoutCount,
-        weightKg = incoming.weightKg ?: existing.weightKg,
-        bodyFatPct = incoming.bodyFatPct ?: existing.bodyFatPct,
-        leanMassKg = incoming.leanMassKg ?: existing.leanMassKg,
-        bpSystolicAvg = incoming.bpSystolicAvg ?: existing.bpSystolicAvg,
-        bpDiastolicAvg = incoming.bpDiastolicAvg ?: existing.bpDiastolicAvg,
-        bpReadingCount = incoming.bpReadingCount ?: existing.bpReadingCount,
-        bpAmSystolicAvg = incoming.bpAmSystolicAvg ?: existing.bpAmSystolicAvg,
-        bpAmDiastolicAvg = incoming.bpAmDiastolicAvg ?: existing.bpAmDiastolicAvg,
-        bpPmSystolicAvg = incoming.bpPmSystolicAvg ?: existing.bpPmSystolicAvg,
-        bpPmDiastolicAvg = incoming.bpPmDiastolicAvg ?: existing.bpPmDiastolicAvg,
-        alcoholDrinks = incoming.alcoholDrinks ?: existing.alcoholDrinks,
-        nutritionCaloriesKcal = incoming.nutritionCaloriesKcal ?: existing.nutritionCaloriesKcal,
-        syncedAtEpochMs = incoming.syncedAtEpochMs,
-    )
 
     companion object {
         const val BACKFILL_DAYS = 90

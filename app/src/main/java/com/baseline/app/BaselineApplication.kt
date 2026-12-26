@@ -20,13 +20,14 @@ class BaselineApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        MorningBriefNotificationHelper.ensureChannel(this)
+        MorningBriefNotificationHelper.ensureChannels(this)
         HealthConnectSyncScheduler.schedulePeriodicSync(this)
         appScope.launch {
-            val enabled = runCatching {
-                container.preferencesRepository.preferencesFlow.first().morningBriefEnabled
+            val anyNotifEnabled = runCatching {
+                val p = container.preferencesRepository.preferencesFlow.first()
+                p.morningBriefEnabled || p.weeklyRecapEnabled || p.healthAlertsEnabled
             }.getOrDefault(true)
-            MorningBriefScheduler.syncSchedule(this@BaselineApplication, enabled)
+            MorningBriefScheduler.syncSchedule(this@BaselineApplication, anyNotifEnabled)
         }
     }
 }

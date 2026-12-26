@@ -1,8 +1,11 @@
 package com.baseline.app.domain.scoring
 
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.HabitBpBucket
+import com.baseline.app.domain.model.HabitBpOutcome
 import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.HabitLogDay
+import com.baseline.app.domain.model.HabitMoodOutcome
 import com.baseline.app.domain.model.HabitImpactResult
 import com.baseline.app.domain.model.HabitsImpactAnalysis
 import com.baseline.app.domain.model.ImpactAnalysisGroup
@@ -23,6 +26,9 @@ object ImpactsCalculator {
     const val MIN_BUCKET_SIZE = 5
     const val ACTIVE_STEPS_THRESHOLD = 10_000L
     const val ACTIVE_WORKOUT_MINUTES_THRESHOLD = 20
+    const val HIGH_STRAIN_THRESHOLD = 65.0
+    const val HIGH_CAFFEINE_MG_THRESHOLD = 150.0
+    const val HIGH_PROTEIN_GRAMS_THRESHOLD = 100.0
     const val LATE_BEDTIME_OFFSET_MINUTES = 30.0
     const val PLEASANT_MOOD_THRESHOLD = 4.0
     const val HIGH_RECOVERY_THRESHOLD = 55.0
@@ -33,15 +39,28 @@ object ImpactsCalculator {
         zoneId: ZoneId = ZoneId.systemDefault(),
         minBucketSize: Int = MIN_BUCKET_SIZE,
         excludeAlcoholConfounders: Boolean = false,
+        sleepTargetMinutes: Int = SleepDebtCalculator.DEFAULT_TARGET_MINUTES,
     ): List<ImpactAnalysisGroup> {
         val sorted = days.sortedBy { it.date }
         val byDate = sorted.associateBy { it.date }
-        return listOf(
+        return buildList {
             // Alcohol card is ALWAYS computed on all days (never filtered by Sober Days Only).
-            analyzeAlcohol(sorted, byDate, minBucketSize),
-            analyzeActivity(sorted, byDate, minBucketSize, excludeAlcoholConfounders),
-            analyzeSleepTiming(sorted, byDate, zoneId, minBucketSize, excludeAlcoholConfounders),
-        )
+            add(analyzeAlcohol(sorted, byDate, minBucketSize))
+            add(analyzeActivity(sorted, byDate, minBucketSize, excludeAlcoholConfounders))
+            if (sorted.any { it.strainScore != null }) {
+                add(analyzeHighStrain(sorted, byDate, minBucketSize, excludeAlcoholConfounders))
+            }
+            if (sorted.any { (it.sleepMinutes ?: 0) > 0 }) {
+                add(analyzeSleepDuration(sorted, byDate, minBucketSize, excludeAlcoholConfounders, sleepTargetMinutes))
+            }
+            add(analyzeSleepTiming(sorted, byDate, zoneId, minBucketSize, excludeAlcoholConfounders))
+            if (sorted.any { (it.caffeineMg ?: 0.0) > 0.0 }) {
+                add(analyzeCaffeine(sorted, byDate, minBucketSize, excludeAlcoholConfounders))
+            }
+            if (sorted.any { (it.nutritionProteinGrams ?: 0.0) > 0.0 }) {
+                add(analyzeProtein(sorted, byDate, minBucketSize, excludeAlcoholConfounders))
+            }
+        }
     }
 
     /**
@@ -122,6 +141,15 @@ object ImpactsCalculator {
         val highEnergy = if (highReady) high.map { it.avgEnergy }.average() else null
         val lowPleasant = if (lowReady) low.map { it.avgPleasantness }.average() else null
         val lowEnergy = if (lowReady) low.map { it.avgEnergy }.average() else null
+        val test = if (highReady && lowReady) {
+            ImpactsStats.welchTwoSampleTest(
+                sampleA = high.map { it.avgPleasantness },
+                sampleB = low.map { it.avgPleasantness },
+                minN = minBucketSize,
+            )
+        } else {
+            null
+        }
 
         val buckets = listOf(
             SameDayMoodBucket(
@@ -151,6 +179,8 @@ object ImpactsCalculator {
                 } else {
                     null
                 },
+                confidence = test?.confidence ?: ImpactConfidence.INSUFFICIENT,
+                pValue = test?.pValue,
             ),
         )
 
@@ -178,9 +208,13 @@ object ImpactsCalculator {
         zoneId: ZoneId = ZoneId.systemDefault(),
         minBucketSize: Int = MIN_BUCKET_SIZE,
         excludeAlcoholConfounders: Boolean = false,
+        moods: List<MoodDaySnapshot> = emptyList(),
     ): HabitsImpactAnalysis {
         val sortedDays = days.sortedBy { it.date }
         val byDate = sortedDays.associateBy { it.date }
+        val moodByDate = moods.associateBy { it.dateIso }
+        val hasMoods = moodByDate.isNotEmpty()
+        val hasBp = sortedDays.any { it.bpSystolicAvg != null && it.bpDiastolicAvg != null }
         val exportDate = backupExportedAtMs
             ?.takeIf { it > 0L }
             ?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
@@ -204,21 +238,41 @@ object ImpactsCalculator {
             val logsForHabit = logsByHabitAndDate[habit.habitId].orEmpty()
             val completed = mutableListOf<DailyMetricSnapshot>()
             val notCompleted = mutableListOf<DailyMetricSnapshot>()
+            val moodCompleted = mutableListOf<MoodDaySnapshot>()
+            val moodNotCompleted = mutableListOf<MoodDaySnapshot>()
+            val bpCompleted = mutableListOf<DailyMetricSnapshot>()
+            val bpNotCompleted = mutableListOf<DailyMetricSnapshot>()
 
             if (earliestDate != null && exportDate != null) {
                 for (day in sortedDays) {
                     if (day.date.isBefore(earliestDate) || day.date.isAfter(exportDate)) continue
                     if (excludeAlcoholConfounders && day.hadAlcohol()) continue
-                    val nextDay = byDate[day.date.plusDays(1)] ?: continue
-                    if (!nextDay.hasNextMorningOutcome()) continue
+                    val nextDay = byDate[day.date.plusDays(1)]
+                    val isDone = logsForHabit[day.dateIso]?.completed == true
 
-                    val log = logsForHabit[day.dateIso]
-                    if (log?.completed == true) {
-                        completed.add(nextDay)
-                    } else {
-                        notCompleted.add(nextDay)
+                    if (nextDay != null && nextDay.hasNextMorningOutcome()) {
+                        if (isDone) completed.add(nextDay) else notCompleted.add(nextDay)
+                    }
+                    if (hasMoods) {
+                        moodByDate[day.date.plusDays(1).toString()]?.let { nextMood ->
+                            if (isDone) moodCompleted.add(nextMood) else moodNotCompleted.add(nextMood)
+                        }
+                    }
+                    if (hasBp && nextDay != null && nextDay.bpSystolicAvg != null && nextDay.bpDiastolicAvg != null) {
+                        if (isDone) bpCompleted.add(nextDay) else bpNotCompleted.add(nextDay)
                     }
                 }
+            }
+
+            val moodOutcome = if (hasMoods) {
+                buildHabitMoodOutcome(habit.habitId, moodNotCompleted, moodCompleted, minBucketSize)
+            } else {
+                null
+            }
+            val bpOutcome = if (hasBp) {
+                buildHabitBpOutcome(habit.habitId, bpNotCompleted, bpCompleted, minBucketSize)
+            } else {
+                null
             }
 
             val bothReady = completed.size >= minBucketSize && notCompleted.size >= minBucketSize
@@ -236,6 +290,8 @@ object ImpactsCalculator {
                 notCompletedBucket = buckets[0],
                 completedBucket = buckets[1],
                 minRequired = minBucketSize,
+                moodOutcome = moodOutcome,
+                bpOutcome = bpOutcome,
             )
             if (bothReady) ready.add(result) else warmingUp.add(result)
         }
@@ -246,6 +302,100 @@ object ImpactsCalculator {
                 it.completedBucket.sampleCount + it.notCompletedBucket.sampleCount
             },
             hiddenActiveCount = hiddenActiveCount,
+        )
+    }
+
+    private fun buildHabitMoodOutcome(
+        habitId: Long,
+        notCompleted: List<MoodDaySnapshot>,
+        completed: List<MoodDaySnapshot>,
+        minBucketSize: Int,
+    ): HabitMoodOutcome {
+        val baseReady = notCompleted.size >= minBucketSize
+        val compReady = completed.size >= minBucketSize
+        val baseP = if (baseReady) notCompleted.map { it.avgPleasantness }.average() else null
+        val baseE = if (baseReady) notCompleted.map { it.avgEnergy }.average() else null
+        val compP = if (compReady) completed.map { it.avgPleasantness }.average() else null
+        val compE = if (compReady) completed.map { it.avgEnergy }.average() else null
+        val test = if (baseReady && compReady) {
+            ImpactsStats.welchTwoSampleTest(
+                sampleA = notCompleted.map { it.avgPleasantness },
+                sampleB = completed.map { it.avgPleasantness },
+                minN = minBucketSize,
+            )
+        } else {
+            null
+        }
+        return HabitMoodOutcome(
+            notCompletedBucket = SameDayMoodBucket(
+                id = "habit_${habitId}_mood_no",
+                label = "Not Completed",
+                sampleCount = notCompleted.size,
+                minRequired = minBucketSize,
+                isBaseline = true,
+                avgPleasantness = baseP,
+                avgEnergy = baseE,
+            ),
+            completedBucket = SameDayMoodBucket(
+                id = "habit_${habitId}_mood_yes",
+                label = "Completed",
+                sampleCount = completed.size,
+                minRequired = minBucketSize,
+                isBaseline = false,
+                avgPleasantness = compP,
+                avgEnergy = compE,
+                deltaPleasantness = if (baseP != null && compP != null) compP - baseP else null,
+                deltaEnergy = if (baseE != null && compE != null) compE - baseE else null,
+                confidence = test?.confidence ?: ImpactConfidence.INSUFFICIENT,
+                pValue = test?.pValue,
+            ),
+        )
+    }
+
+    private fun buildHabitBpOutcome(
+        habitId: Long,
+        notCompleted: List<DailyMetricSnapshot>,
+        completed: List<DailyMetricSnapshot>,
+        minBucketSize: Int,
+    ): HabitBpOutcome {
+        val baseReady = notCompleted.size >= minBucketSize
+        val compReady = completed.size >= minBucketSize
+        val baseSys = if (baseReady) notCompleted.avgOf { it.bpSystolicAvg } else null
+        val baseDia = if (baseReady) notCompleted.avgOf { it.bpDiastolicAvg } else null
+        val compSys = if (compReady) completed.avgOf { it.bpSystolicAvg } else null
+        val compDia = if (compReady) completed.avgOf { it.bpDiastolicAvg } else null
+        val test = if (baseReady && compReady) {
+            ImpactsStats.welchTwoSampleTest(
+                sampleA = notCompleted.mapNotNull { it.bpSystolicAvg },
+                sampleB = completed.mapNotNull { it.bpSystolicAvg },
+                minN = minBucketSize,
+            )
+        } else {
+            null
+        }
+        return HabitBpOutcome(
+            notCompletedBucket = HabitBpBucket(
+                id = "habit_${habitId}_bp_no",
+                label = "Not Completed",
+                sampleCount = notCompleted.size,
+                minRequired = minBucketSize,
+                isBaseline = true,
+                avgSystolic = baseSys,
+                avgDiastolic = baseDia,
+            ),
+            completedBucket = HabitBpBucket(
+                id = "habit_${habitId}_bp_yes",
+                label = "Completed",
+                sampleCount = completed.size,
+                minRequired = minBucketSize,
+                isBaseline = false,
+                avgSystolic = compSys,
+                avgDiastolic = compDia,
+                deltaSystolic = if (baseSys != null && compSys != null) compSys - baseSys else null,
+                deltaDiastolic = if (baseDia != null && compDia != null) compDia - baseDia else null,
+                confidence = test?.confidence ?: ImpactConfidence.INSUFFICIENT,
+                pValue = test?.pValue,
+            ),
         )
     }
 
@@ -345,6 +495,132 @@ object ImpactsCalculator {
         )
     }
 
+    private fun analyzeHighStrain(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        excludeAlcoholConfounders: Boolean,
+    ): ImpactAnalysisGroup {
+        val low = mutableListOf<DailyMetricSnapshot>()
+        val high = mutableListOf<DailyMetricSnapshot>()
+        for (day in sorted) {
+            if (excludeAlcoholConfounders && day.hadAlcohol()) continue
+            val strain = day.strainScore ?: continue
+            val nextDay = byDate[day.date.plusDays(1)] ?: continue
+            if (!nextDay.hasNextMorningOutcome()) continue
+            if (strain >= HIGH_STRAIN_THRESHOLD) high.add(nextDay) else low.add(nextDay)
+        }
+        val buckets = buildGroupBuckets(
+            baselineId = "strain_low",
+            baselineLabel = "Normal (< 65)",
+            baselineOutcomes = low,
+            comparisons = listOf(Triple("strain_high", "High Strain (≥ 65)", high)),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.HIGH_STRAIN,
+            baselineLabel = "Normal (< 65)",
+            buckets = buckets,
+            pairedDaysCount = low.size + high.size,
+        )
+    }
+
+    private fun analyzeSleepDuration(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        excludeAlcoholConfounders: Boolean,
+        sleepTargetMinutes: Int,
+    ): ImpactAnalysisGroup {
+        val met = mutableListOf<DailyMetricSnapshot>()
+        val short = mutableListOf<DailyMetricSnapshot>()
+        for (day in sorted) {
+            if (excludeAlcoholConfounders && byDate[day.date.minusDays(1)].hadAlcohol()) continue
+            val mins = day.sleepMinutes?.takeIf { it > 0 } ?: continue
+            if (!day.hasNextMorningOutcome()) continue
+            if (mins >= sleepTargetMinutes) met.add(day) else short.add(day)
+        }
+        val targetLabel = com.baseline.app.domain.UnitConverter.formatDurationMinutes(sleepTargetMinutes)
+        val buckets = buildGroupBuckets(
+            baselineId = "sleep_met",
+            baselineLabel = "≥ $targetLabel",
+            baselineOutcomes = met,
+            comparisons = listOf(Triple("sleep_short", "< $targetLabel", short)),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.SLEEP_DURATION,
+            baselineLabel = "≥ $targetLabel",
+            buckets = buckets,
+            pairedDaysCount = met.size + short.size,
+        )
+    }
+
+    private fun analyzeCaffeine(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        excludeAlcoholConfounders: Boolean,
+    ): ImpactAnalysisGroup {
+        val low = mutableListOf<DailyMetricSnapshot>()
+        val high = mutableListOf<DailyMetricSnapshot>()
+        val hasTracking = sorted.any { (it.caffeineMg ?: 0.0) > 0.0 }
+        for (day in sorted) {
+            if (excludeAlcoholConfounders && day.hadAlcohol()) continue
+            val nextDay = byDate[day.date.plusDays(1)] ?: continue
+            if (!nextDay.hasNextMorningOutcome()) continue
+            val mg = day.caffeineMg
+            when {
+                mg != null && mg >= HIGH_CAFFEINE_MG_THRESHOLD -> high.add(nextDay)
+                mg != null -> low.add(nextDay)
+                hasTracking && day.nutritionCaloriesKcal != null -> low.add(nextDay)
+            }
+        }
+        val buckets = buildGroupBuckets(
+            baselineId = "caf_low",
+            baselineLabel = "< 150 mg",
+            baselineOutcomes = low,
+            comparisons = listOf(Triple("caf_high", "≥ 150 mg", high)),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.CAFFEINE,
+            baselineLabel = "< 150 mg",
+            buckets = buckets,
+            pairedDaysCount = low.size + high.size,
+        )
+    }
+
+    private fun analyzeProtein(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        excludeAlcoholConfounders: Boolean,
+    ): ImpactAnalysisGroup {
+        val low = mutableListOf<DailyMetricSnapshot>()
+        val high = mutableListOf<DailyMetricSnapshot>()
+        for (day in sorted) {
+            if (excludeAlcoholConfounders && day.hadAlcohol()) continue
+            val protein = day.nutritionProteinGrams?.takeIf { it > 0.0 } ?: continue
+            val nextDay = byDate[day.date.plusDays(1)] ?: continue
+            if (!nextDay.hasNextMorningOutcome()) continue
+            if (protein >= HIGH_PROTEIN_GRAMS_THRESHOLD) high.add(nextDay) else low.add(nextDay)
+        }
+        val buckets = buildGroupBuckets(
+            baselineId = "pro_low",
+            baselineLabel = "< 100 g",
+            baselineOutcomes = low,
+            comparisons = listOf(Triple("pro_high", "≥ 100 g", high)),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.PROTEIN,
+            baselineLabel = "< 100 g",
+            buckets = buckets,
+            pairedDaysCount = low.size + high.size,
+        )
+    }
+
     /**
      * Sleep bedtime timing (stored on morning Day D) vs Day D Recovery, HRV, RHR, and Sleep.
      * Uses circular mean across midnight wraparound.
@@ -440,6 +716,27 @@ object ImpactsCalculator {
             } else {
                 null
             }
+            val welch = if (baseReady && ready) {
+                val baseRecSamples = baselineOutcomes.mapNotNull { it.recoveryScore }
+                val compRecSamples = outcomes.mapNotNull { it.recoveryScore }
+                when {
+                    baseRecSamples.size >= minBucketSize && compRecSamples.size >= minBucketSize ->
+                        ImpactsStats.welchTwoSampleTest(baseRecSamples, compRecSamples, minBucketSize)
+                    else -> {
+                        val baseHrvSamples = baselineOutcomes.mapNotNull { it.hrvRmssdMs }
+                        val compHrvSamples = outcomes.mapNotNull { it.hrvRmssdMs }
+                        if (baseHrvSamples.size >= minBucketSize && compHrvSamples.size >= minBucketSize) {
+                            ImpactsStats.welchTwoSampleTest(baseHrvSamples, compHrvSamples, minBucketSize)
+                        } else {
+                            val baseSleepSamples = baselineOutcomes.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.toDouble() }
+                            val compSleepSamples = outcomes.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.toDouble() }
+                            ImpactsStats.welchTwoSampleTest(baseSleepSamples, compSleepSamples, minBucketSize)
+                        }
+                    }
+                }
+            } else {
+                null
+            }
             result.add(
                 ImpactBucket(
                     id = id,
@@ -459,6 +756,8 @@ object ImpactsCalculator {
                     } else {
                         null
                     },
+                    confidence = welch?.confidence ?: ImpactConfidence.INSUFFICIENT,
+                    pValue = welch?.pValue,
                 ),
             )
         }

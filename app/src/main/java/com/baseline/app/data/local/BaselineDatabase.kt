@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExternalHabitMetaEntity::class,
         ExternalHabitDailyEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class BaselineDatabase : RoomDatabase() {
@@ -30,7 +30,7 @@ abstract class BaselineDatabase : RoomDatabase() {
                 BaselineDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
     }
@@ -73,5 +73,25 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
                 "`value` REAL NOT NULL, " +
                 "PRIMARY KEY(`habitId`, `dateIso`))",
         )
+    }
+}
+
+/**
+ * v2 -> v3: adds nullable sleep stages, efficiency, nutrition macros, caffeine, SpO2,
+ * and respiratory rate columns to `daily_metrics`.
+ */
+val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `sleepRemMinutes` INTEGER")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `sleepDeepMinutes` INTEGER")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `sleepLightMinutes` INTEGER")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `sleepAwakeMinutes` INTEGER")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `sleepEfficiencyPct` REAL")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `nutritionProteinGrams` REAL")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `nutritionCarbsGrams` REAL")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `nutritionFatGrams` REAL")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `caffeineMg` REAL")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `spo2Pct` REAL")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `respiratoryRateBpm` REAL")
     }
 }

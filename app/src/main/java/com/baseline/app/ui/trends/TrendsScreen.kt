@@ -1,7 +1,8 @@
 package com.baseline.app.ui.trends
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,27 +16,43 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,6 +60,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.AhaBloodPressureZone
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.MoodDaySnapshot
+import com.baseline.app.domain.model.TrendSection
+import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.BpTwoWindowSummary
 import com.baseline.app.domain.scoring.BpWindowSummary
 import com.baseline.app.ui.theme.BodyFatAmber
@@ -58,6 +78,7 @@ import com.baseline.app.ui.theme.StrainBlue
 import com.baseline.app.ui.theme.WeightTeal
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val axisDateFmt = DateTimeFormatter.ofPattern("M/d", Locale.US)
@@ -65,11 +86,34 @@ private val axisDateFmt = DateTimeFormatter.ofPattern("M/d", Locale.US)
 @Composable
 fun TrendsScreen(
     viewModel: TrendsViewModel,
+    requestedSection: TrendSection? = null,
+    onConsumedRequestedSection: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(requestedSection, state.days.isNotEmpty()) {
+        val target = requestedSection ?: return@LaunchedEffect
+        if (state.days.isNotEmpty()) {
+            val itemIndex = when (target) {
+                TrendSection.WEIGHT -> 1
+                TrendSection.RECOVERY -> 2
+                TrendSection.SLEEP -> 3
+                TrendSection.STRAIN -> 4
+                TrendSection.BLOOD_PRESSURE -> 5
+                TrendSection.COMPARE -> 6
+            }
+            if (target == TrendSection.COMPARE && !state.compareExpanded) {
+                viewModel.toggleCompareExpanded()
+            }
+            listState.animateScrollToItem(itemIndex)
+        }
+        onConsumedRequestedSection()
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -85,7 +129,7 @@ fun TrendsScreen(
                             count = TrendRange.entries.size,
                         ),
                     ) {
-                        Text(range.label)
+                        Text(range.label, maxLines = 1)
                     }
                 }
             }
@@ -103,7 +147,7 @@ fun TrendsScreen(
                     ) {
                         Text("No trend data yet", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Connect Health Connect and sync your history to plot weight, recovery, HRV, RHR, and blood pressure trends.",
+                            "Connect Health Connect and sync your history to plot weight, recovery, sleep, strain, and blood pressure trends.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -114,21 +158,57 @@ fun TrendsScreen(
             item {
                 WeightTrendChartCard(
                     days = state.days,
+                    weightUnit = state.weightUnit,
                     showBodyFat = state.showBodyFatOverlay,
                     onToggleBodyFat = viewModel::toggleBodyFatOverlay,
                 )
             }
-
             item {
-                RecoveryHrvRhrChartCard(days = state.days)
+                RecoveryHrvRhrChartCard(
+                    days = state.days,
+                    showRecovery = state.showRecoverySeries,
+                    showHrv = state.showHrvSeries,
+                    showRhr = state.showRhrSeries,
+                    onToggleRecovery = viewModel::toggleRecoverySeries,
+                    onToggleHrv = viewModel::toggleHrvSeries,
+                    onToggleRhr = viewModel::toggleRhrSeries,
+                )
             }
-
+            item {
+                SleepTrendChartCard(
+                    days = state.days,
+                    sleepTargetMinutes = state.sleepTargetMinutes,
+                )
+            }
+            item {
+                StrainActivityChartCard(
+                    days = state.days,
+                    mode = state.strainMode,
+                    onSelectMode = viewModel::setStrainMode,
+                )
+            }
             item {
                 BloodPressureChartCard(
                     days = state.days,
                     bpSummary = state.bpSummary,
                     showAmPmSplit = state.showBpAmPmSplit,
                     onToggleAmPm = viewModel::toggleBpAmPmSplit,
+                )
+            }
+            item {
+                CompareAnyTwoChartCard(
+                    days = state.days,
+                    weightUnit = state.weightUnit,
+                    moodsByDate = state.moodsByDate,
+                    habitsPctByDate = state.habitsPctByDate,
+                    expanded = state.compareExpanded,
+                    primary = state.comparePrimary,
+                    overlay = state.compareOverlay,
+                    availableMetrics = state.availableCompareMetrics,
+                    correlationR = state.compareCorrelationR,
+                    onToggleExpanded = viewModel::toggleCompareExpanded,
+                    onSelectPrimary = viewModel::setComparePrimary,
+                    onSelectOverlay = viewModel::setCompareOverlay,
                 )
             }
         }
@@ -140,14 +220,17 @@ fun TrendsScreen(
 @Composable
 private fun WeightTrendChartCard(
     days: List<DailyMetricSnapshot>,
+    weightUnit: WeightUnit,
     showBodyFat: Boolean,
     onToggleBodyFat: () -> Unit,
 ) {
-    val rawLbs = days.map { it.weightKg?.let(UnitConverter::kgToLbs) }
-    val ewmaLbs = days.map { it.ewmaWeightKg?.let(UnitConverter::kgToLbs) }
+    val rawVals = days.map { it.weightKg?.let { kg -> UnitConverter.convertWeight(kg, weightUnit) } }
+    val ewmaVals = days.map { it.ewmaWeightKg?.let { kg -> UnitConverter.convertWeight(kg, weightUnit) } }
     val bodyFat = days.map { it.bodyFatPct }
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
     val dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    var selectedIdx by remember(days.size, weightUnit) { mutableStateOf<Int?>(null) }
 
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -163,10 +246,11 @@ private fun WeightTrendChartCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text("Weight (lbs)", style = MaterialTheme.typography.titleMedium)
-                    val latestEwma = ewmaLbs.lastOrNull { it != null }
+                    Text("Weight (${weightUnit.label})", style = MaterialTheme.typography.titleMedium)
+                    val latestEwma = ewmaVals.lastOrNull { it != null }
                     Text(
-                        text = latestEwma?.let { String.format(Locale.US, "EWMA %.1f lbs", it) } ?: "No weight data",
+                        text = latestEwma?.let { String.format(Locale.US, "EWMA %.1f %s", it, weightUnit.label) }
+                            ?: "No weight data",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -178,47 +262,62 @@ private fun WeightTrendChartCard(
                 )
             }
 
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(190.dp),
-            ) {
-                val weightVals = (rawLbs + ewmaLbs).filterNotNull()
-                if (weightVals.isEmpty()) return@Canvas
+            InteractiveChartFrame(
+                pointCount = days.size,
+                height = 190.dp,
+                leftGutter = 42.dp,
+                selectedIndex = selectedIdx,
+                onSelectIndex = { selectedIdx = it },
+                readoutText = { idx ->
+                    val d = days[idx]
+                    val parts = buildList {
+                        add(d.date.format(axisDateFmt))
+                        ewmaVals[idx]?.let { add(String.format(Locale.US, "EWMA %.1f %s", it, weightUnit.label)) }
+                        rawVals[idx]?.let { add(String.format(Locale.US, "Raw %.1f", it)) }
+                        if (showBodyFat) bodyFat[idx]?.let { add(String.format(Locale.US, "BF %.1f%%", it)) }
+                    }
+                    parts.joinToString(" · ")
+                },
+            ) { bounds, measurer, activeIdx ->
+                val weightVals = (rawVals + ewmaVals).filterNotNull()
+                if (weightVals.isEmpty()) return@InteractiveChartFrame
                 val minW = weightVals.minOrNull()!! - 0.5
                 val maxW = weightVals.maxOrNull()!! + 0.5
-                val spanW = (maxW - minW).coerceAtLeast(1.0)
-                val stepX = if (days.size > 1) size.width / (days.size - 1) else 0f
 
-                for (i in 0..3) {
-                    val y = size.height * (i / 3f)
-                    drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
-                }
-
-                fun yForWeight(v: Double): Float {
-                    val frac = ((v - minW) / spanW).toFloat()
-                    return size.height - frac * size.height
-                }
+                drawHorizontalGridAndYAxis(
+                    bounds = bounds,
+                    textMeasurer = measurer,
+                    minVal = minW,
+                    maxVal = maxW,
+                    ticks = 4,
+                    gridColor = gridColor,
+                    labelColor = labelColor,
+                    formatLabel = { String.format(Locale.US, "%.1f", it) },
+                )
 
                 val ewmaPath = Path()
                 var started = false
                 days.indices.forEach { idx ->
-                    val x = idx * stepX
-                    rawLbs[idx]?.let { w ->
-                        drawCircle(color = dotColor, radius = 3.dp.toPx(), center = Offset(x, yForWeight(w)))
+                    val x = bounds.xForIndex(idx, days.size)
+                    rawVals[idx]?.let { w ->
+                        val r = if (idx == activeIdx) 4.5.dp.toPx() else 2.8.dp.toPx()
+                        drawCircle(color = dotColor, radius = r, center = Offset(x, bounds.yForValue(w, minW, maxW)))
                     }
-                    ewmaLbs[idx]?.let { ew ->
-                        val y = yForWeight(ew)
+                    ewmaVals[idx]?.let { ew ->
+                        val y = bounds.yForValue(ew, minW, maxW)
                         if (!started) {
                             ewmaPath.moveTo(x, y)
                             started = true
                         } else {
                             ewmaPath.lineTo(x, y)
                         }
+                        if (idx == activeIdx) {
+                            drawCircle(color = WeightTeal, radius = 5.dp.toPx(), center = Offset(x, y))
+                        }
                     }
                 }
                 if (started) {
-                    drawPath(ewmaPath, WeightTeal, style = Stroke(2.8.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(ewmaPath, WeightTeal, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round))
                 }
 
                 if (showBodyFat) {
@@ -226,32 +325,15 @@ private fun WeightTrendChartCard(
                     if (bfVals.size >= 2) {
                         val minBf = bfVals.minOrNull()!! - 0.5
                         val maxBf = bfVals.maxOrNull()!! + 0.5
-                        val spanBf = (maxBf - minBf).coerceAtLeast(1.0)
-                        val bfPath = Path()
-                        var bfStarted = false
-                        bodyFat.forEachIndexed { idx, bf ->
-                            if (bf != null) {
-                                val x = idx * stepX
-                                val y = size.height - (((bf - minBf) / spanBf).toFloat() * size.height)
-                                if (!bfStarted) {
-                                    bfPath.moveTo(x, y)
-                                    bfStarted = true
-                                } else {
-                                    bfPath.lineTo(x, y)
-                                }
-                            }
-                        }
-                        if (bfStarted) {
-                            drawPath(
-                                path = bfPath,
-                                color = BodyFatAmber,
-                                style = Stroke(
-                                    width = 2.dp.toPx(),
-                                    cap = StrokeCap.Round,
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f)),
-                                ),
-                            )
-                        }
+                        drawBoundSeriesPath(
+                            values = bodyFat,
+                            bounds = bounds,
+                            minVal = minBf,
+                            maxVal = maxBf,
+                            color = BodyFatAmber,
+                            strokeWidthPx = 2.dp.toPx(),
+                            dashed = true,
+                        )
                     }
                 }
             }
@@ -267,8 +349,23 @@ private fun WeightTrendChartCard(
 }
 
 @Composable
-private fun RecoveryHrvRhrChartCard(days: List<DailyMetricSnapshot>) {
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+private fun RecoveryHrvRhrChartCard(
+    days: List<DailyMetricSnapshot>,
+    showRecovery: Boolean,
+    showHrv: Boolean,
+    showRhr: Boolean,
+    onToggleRecovery: () -> Unit,
+    onToggleHrv: () -> Unit,
+    onToggleRhr: () -> Unit,
+) {
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    var selectedIdx by remember(days.size) { mutableStateOf<Int?>(null) }
+
+    val hrvVals = days.mapNotNull { it.hrvRmssdMs }
+    val rhrVals = days.mapNotNull { it.restingHrBpm }
+    val activeCount = (if (showRecovery) 1 else 0) + (if (showHrv) 1 else 0) + (if (showRhr) 1 else 0)
+
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -280,8 +377,8 @@ private fun RecoveryHrvRhrChartCard(days: List<DailyMetricSnapshot>) {
             Column {
                 Text("Recovery, HRV & RHR", style = MaterialTheme.typography.titleMedium)
                 val latestRec = days.lastOrNull { it.recoveryScore != null }?.recoveryScore?.roundToInt()
-                val avgHrv = days.mapNotNull { it.hrvRmssdMs }.takeIf { it.isNotEmpty() }?.average()
-                val avgRhr = days.mapNotNull { it.restingHrBpm }.takeIf { it.isNotEmpty() }?.average()
+                val avgHrv = hrvVals.takeIf { it.isNotEmpty() }?.average()
+                val avgRhr = rhrVals.takeIf { it.isNotEmpty() }?.average()
                 Text(
                     text = buildList {
                         latestRec?.let { add("Rec $it%") }
@@ -293,75 +390,343 @@ private fun RecoveryHrvRhrChartCard(days: List<DailyMetricSnapshot>) {
                 )
             }
 
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(190.dp),
-            ) {
-                if (days.isEmpty()) return@Canvas
-                val stepX = if (days.size > 1) size.width / (days.size - 1) else 0f
-                for (i in 0..4) {
-                    val y = size.height * (i / 4f)
-                    drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = showRecovery, onClick = onToggleRecovery, label = { Text("Recovery") })
+                FilterChip(selected = showHrv, onClick = onToggleHrv, label = { Text("HRV") })
+                FilterChip(selected = showRhr, onClick = onToggleRhr, label = { Text("RHR") })
+            }
 
-                // Baseline 70% reference line
-                val baselineY = size.height * (1f - 0.70f)
-                drawLine(
-                    color = RecoveryOptimal.copy(alpha = 0.45f),
-                    start = Offset(0f, baselineY),
-                    end = Offset(size.width, baselineY),
-                    strokeWidth = 1.5.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
-                )
+            InteractiveChartFrame(
+                pointCount = days.size,
+                height = 190.dp,
+                leftGutter = 40.dp,
+                selectedIndex = selectedIdx,
+                onSelectIndex = { selectedIdx = it },
+                readoutText = { idx ->
+                    val d = days[idx]
+                    buildList {
+                        add(d.date.format(axisDateFmt))
+                        d.recoveryScore?.let { add("Rec ${it.roundToInt()}%") }
+                        d.hrvRmssdMs?.let { add("HRV ${it.roundToInt()} ms") }
+                        d.restingHrBpm?.let { add("RHR ${it.roundToInt()} bpm") }
+                    }.joinToString(" · ")
+                },
+            ) { bounds, measurer, activeIdx ->
+                if (days.isEmpty()) return@InteractiveChartFrame
 
-                // Recovery % (0..100 scale)
-                drawSeriesPath(
-                    values = days.map { it.recoveryScore },
-                    minVal = 0.0,
-                    maxVal = 100.0,
-                    stepX = stepX,
-                    color = RecoveryOptimal,
-                    strokeWidthPx = 2.8.dp.toPx(),
-                )
+                val minH = (hrvVals.minOrNull() ?: 40.0) - 5.0
+                val maxH = (hrvVals.maxOrNull() ?: 80.0) + 5.0
+                val minR = ((rhrVals.minOrNull() ?: 50.0) - 3.0).coerceAtLeast(30.0)
+                val maxR = (rhrVals.maxOrNull() ?: 70.0) + 3.0
 
-                // HRV normalized within range
-                val hrvVals = days.mapNotNull { it.hrvRmssdMs }
-                if (hrvVals.size >= 2) {
-                    val minH = (hrvVals.minOrNull()!! - 5.0).coerceAtLeast(0.0)
-                    val maxH = hrvVals.maxOrNull()!! + 5.0
-                    drawSeriesPath(
-                        values = days.map { it.hrvRmssdMs },
-                        minVal = minH,
-                        maxVal = maxH,
-                        stepX = stepX,
-                        color = StrainBlue,
-                        strokeWidthPx = 1.8.dp.toPx(),
+                when {
+                    activeCount == 1 && showHrv && hrvVals.isNotEmpty() -> drawHorizontalGridAndYAxis(
+                        bounds, measurer, minH.coerceAtLeast(0.0), maxH, 5, gridColor, labelColor,
+                        formatLabel = { "${it.roundToInt()}" },
+                    )
+                    activeCount == 1 && showRhr && rhrVals.isNotEmpty() -> drawHorizontalGridAndYAxis(
+                        bounds, measurer, minR, maxR, 5, gridColor, labelColor,
+                        formatLabel = { "${it.roundToInt()}" },
+                    )
+                    else -> drawHorizontalGridAndYAxis(
+                        bounds, measurer, 0.0, 100.0, 5, gridColor, labelColor,
+                        formatLabel = { "${it.roundToInt()}%" },
                     )
                 }
 
-                // RHR normalized within range
-                val rhrVals = days.mapNotNull { it.restingHrBpm }
-                if (rhrVals.size >= 2) {
-                    val minR = (rhrVals.minOrNull()!! - 3.0).coerceAtLeast(30.0)
-                    val maxR = rhrVals.maxOrNull()!! + 3.0
-                    drawSeriesPath(
+                if (showRecovery) {
+                    val baseY = bounds.yForValue(70.0, 0.0, 100.0)
+                    drawLine(
+                        color = RecoveryOptimal.copy(alpha = 0.4f),
+                        start = Offset(bounds.left, baseY),
+                        end = Offset(bounds.right, baseY),
+                        strokeWidth = 1.2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                    )
+                    drawBoundSeriesPath(
+                        values = days.map { it.recoveryScore },
+                        bounds = bounds,
+                        minVal = 0.0,
+                        maxVal = 100.0,
+                        color = RecoveryOptimal,
+                        strokeWidthPx = 2.6.dp.toPx(),
+                        highlightIdx = activeIdx,
+                    )
+                }
+                if (showHrv && hrvVals.size >= 2) {
+                    drawBoundSeriesPath(
+                        values = days.map { it.hrvRmssdMs },
+                        bounds = bounds,
+                        minVal = minH.coerceAtLeast(0.0),
+                        maxVal = maxH,
+                        color = StrainBlue,
+                        strokeWidthPx = 1.9.dp.toPx(),
+                        highlightIdx = activeIdx,
+                    )
+                }
+                if (showRhr && rhrVals.size >= 2) {
+                    drawBoundSeriesPath(
                         values = days.map { it.restingHrBpm },
+                        bounds = bounds,
                         minVal = minR,
                         maxVal = maxR,
-                        stepX = stepX,
                         color = RecoveryLow,
-                        strokeWidthPx = 1.8.dp.toPx(),
+                        strokeWidthPx = 1.9.dp.toPx(),
+                        highlightIdx = activeIdx,
                     )
                 }
             }
 
             AxisLabelsRow(days)
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                LegendDot("Recovery %", RecoveryOptimal)
-                LegendDot("HRV", StrainBlue)
-                LegendDot("RHR", RecoveryLow)
+                if (showRecovery) LegendDot("Recovery %", RecoveryOptimal)
+                if (showHrv) LegendDot("HRV", StrainBlue)
+                if (showRhr) LegendDot("RHR", RecoveryLow)
             }
+        }
+    }
+}
+
+@Composable
+private fun SleepTrendChartCard(
+    days: List<DailyMetricSnapshot>,
+    sleepTargetMinutes: Int,
+) {
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    var selectedIdx by remember(days.size) { mutableStateOf<Int?>(null) }
+
+    val targetHrs = sleepTargetMinutes / 60.0
+    val maxHrs = maxOf(
+        targetHrs + 1.5,
+        days.mapNotNull { it.sleepMinutes?.let { m -> m / 60.0 } }.maxOrNull() ?: 8.0,
+    ).coerceAtLeast(4.0)
+    val avgMins = days.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 } }.takeIf { it.isNotEmpty() }?.average()
+    val hasStages = days.any {
+        (it.sleepDeepMinutes ?: 0) + (it.sleepRemMinutes ?: 0) + (it.sleepLightMinutes ?: 0) > 0
+    }
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column {
+                Text("Sleep Duration & Stages", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = buildList {
+                        avgMins?.let { add("Avg ${UnitConverter.formatDurationMinutes(it.roundToInt())}") }
+                        add("Target ${UnitConverter.formatDurationMinutes(sleepTargetMinutes)}")
+                    }.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            InteractiveChartFrame(
+                pointCount = days.size,
+                height = 185.dp,
+                leftGutter = 38.dp,
+                selectedIndex = selectedIdx,
+                onSelectIndex = { selectedIdx = it },
+                readoutText = { idx ->
+                    val d = days[idx]
+                    buildList {
+                        add(d.date.format(axisDateFmt))
+                        d.sleepMinutes?.let { add(UnitConverter.formatDurationMinutes(it)) }
+                        if ((d.sleepDeepMinutes ?: 0) > 0) add("D ${d.sleepDeepMinutes}m")
+                        if ((d.sleepRemMinutes ?: 0) > 0) add("R ${d.sleepRemMinutes}m")
+                        d.sleepEfficiencyPct?.let { add("Eff ${it.roundToInt()}%") }
+                    }.joinToString(" · ")
+                },
+            ) { bounds, measurer, activeIdx ->
+                drawHorizontalGridAndYAxis(
+                    bounds = bounds,
+                    textMeasurer = measurer,
+                    minVal = 0.0,
+                    maxVal = maxHrs,
+                    ticks = 4,
+                    gridColor = gridColor,
+                    labelColor = labelColor,
+                    formatLabel = { String.format(Locale.US, "%.0fh", it) },
+                )
+
+                val targetY = bounds.yForValue(targetHrs, 0.0, maxHrs)
+                drawLine(
+                    color = SleepIndigo.copy(alpha = 0.6f),
+                    start = Offset(bounds.left, targetY),
+                    end = Offset(bounds.right, targetY),
+                    strokeWidth = 1.4.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                )
+
+                val barWidth = (bounds.width / days.size.coerceAtLeast(1) * 0.62f).coerceIn(2f, 18f)
+                days.forEachIndexed { idx, d ->
+                    val x = bounds.xForIndex(idx, days.size) - barWidth / 2f
+                    val deep = (d.sleepDeepMinutes ?: 0) / 60.0
+                    val rem = (d.sleepRemMinutes ?: 0) / 60.0
+                    val light = (d.sleepLightMinutes ?: 0) / 60.0
+                    val stageSum = deep + rem + light
+                    val alpha = if (activeIdx == null || activeIdx == idx) 1f else 0.45f
+
+                    if (stageSum > 0.0) {
+                        var cursorY = bounds.bottom
+                        listOf(
+                            deep to Color(0xFF4338CA),
+                            rem to Color(0xFF8B5CF6),
+                            light to Color(0xFF818CF8),
+                        ).forEach { (hrs, color) ->
+                            if (hrs > 0.0) {
+                                val hPx = ((hrs / maxHrs) * bounds.height).toFloat()
+                                drawRect(
+                                    color = color.copy(alpha = alpha),
+                                    topLeft = Offset(x, (cursorY - hPx).coerceAtLeast(bounds.top)),
+                                    size = Size(barWidth, hPx),
+                                )
+                                cursorY -= hPx
+                            }
+                        }
+                    } else {
+                        val totalHrs = (d.sleepMinutes ?: 0) / 60.0
+                        if (totalHrs > 0.0) {
+                            val topY = bounds.yForValue(totalHrs, 0.0, maxHrs)
+                            drawRoundRect(
+                                color = SleepIndigo.copy(alpha = alpha),
+                                topLeft = Offset(x, topY),
+                                size = Size(barWidth, (bounds.bottom - topY).coerceAtLeast(0f)),
+                                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                            )
+                        }
+                    }
+                }
+            }
+
+            AxisLabelsRow(days)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (hasStages) {
+                    LegendDot("Deep", Color(0xFF4338CA))
+                    LegendDot("REM", Color(0xFF8B5CF6))
+                    LegendDot("Light", Color(0xFF818CF8))
+                } else {
+                    LegendDot("Sleep", SleepIndigo)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StrainActivityChartCard(
+    days: List<DailyMetricSnapshot>,
+    mode: StrainChartMode,
+    onSelectMode: (StrainChartMode) -> Unit,
+) {
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    var selectedIdx by remember(days.size, mode) { mutableStateOf<Int?>(null) }
+
+    val values = days.map { d ->
+        when (mode) {
+            StrainChartMode.STRAIN -> d.strainScore
+            StrainChartMode.STEPS -> d.steps?.toDouble()
+            StrainChartMode.CALORIES -> d.activeCaloriesKcal
+        }
+    }
+    val nonNull = values.filterNotNull()
+    val maxVal = when (mode) {
+        StrainChartMode.STRAIN -> 100.0
+        StrainChartMode.STEPS -> maxOf(10_000.0, (nonNull.maxOrNull() ?: 10_000.0) * 1.1)
+        StrainChartMode.CALORIES -> maxOf(500.0, (nonNull.maxOrNull() ?: 500.0) * 1.1)
+    }
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column {
+                Text("Strain & Activity", style = MaterialTheme.typography.titleMedium)
+                val avgText = nonNull.takeIf { it.isNotEmpty() }?.average()?.let { avg ->
+                    when (mode) {
+                        StrainChartMode.STRAIN -> "Avg ${avg.roundToInt()}"
+                        StrainChartMode.STEPS -> "Avg ${UnitConverter.formatNumber(avg.toLong())} steps"
+                        StrainChartMode.CALORIES -> "Avg ${avg.roundToInt()} kcal"
+                    }
+                } ?: "No data in window"
+                Text(
+                    text = avgText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StrainChartMode.entries.forEach { m ->
+                    FilterChip(
+                        selected = mode == m,
+                        onClick = { onSelectMode(m) },
+                        label = { Text(m.label) },
+                    )
+                }
+            }
+
+            InteractiveChartFrame(
+                pointCount = days.size,
+                height = 180.dp,
+                leftGutter = 44.dp,
+                selectedIndex = selectedIdx,
+                onSelectIndex = { selectedIdx = it },
+                readoutText = { idx ->
+                    val d = days[idx]
+                    val v = values[idx]
+                    val vText = when {
+                        v == null -> "—"
+                        mode == StrainChartMode.STRAIN -> "Strain ${v.roundToInt()}"
+                        mode == StrainChartMode.STEPS -> "${UnitConverter.formatNumber(v.toLong())} steps"
+                        else -> "${v.roundToInt()} kcal"
+                    }
+                    "${d.date.format(axisDateFmt)} · $vText"
+                },
+            ) { bounds, measurer, activeIdx ->
+                drawHorizontalGridAndYAxis(
+                    bounds = bounds,
+                    textMeasurer = measurer,
+                    minVal = 0.0,
+                    maxVal = maxVal,
+                    ticks = 4,
+                    gridColor = gridColor,
+                    labelColor = labelColor,
+                    formatLabel = { v ->
+                        if (mode == StrainChartMode.STEPS && v >= 1000.0) {
+                            String.format(Locale.US, "%.0fk", v / 1000.0)
+                        } else {
+                            "${v.roundToInt()}"
+                        }
+                    },
+                )
+
+                val barWidth = (bounds.width / days.size.coerceAtLeast(1) * 0.6f).coerceIn(2f, 18f)
+                days.indices.forEach { idx ->
+                    val v = values[idx] ?: return@forEach
+                    val x = bounds.xForIndex(idx, days.size) - barWidth / 2f
+                    val topY = bounds.yForValue(v, 0.0, maxVal)
+                    val alpha = if (activeIdx == null || activeIdx == idx) 0.9f else 0.4f
+                    drawRoundRect(
+                        color = StrainBlue.copy(alpha = alpha),
+                        topLeft = Offset(x, topY),
+                        size = Size(barWidth, (bounds.bottom - topY).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    )
+                }
+            }
+
+            AxisLabelsRow(days)
         }
     }
 }
@@ -373,7 +738,10 @@ private fun BloodPressureChartCard(
     showAmPmSplit: Boolean,
     onToggleAmPm: () -> Unit,
 ) {
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    var selectedIdx by remember(days.size) { mutableStateOf<Int?>(null) }
+
     val amSysAvg = days.mapNotNull { it.bpAmSystolicAvg }.takeIf { it.isNotEmpty() }?.average()
     val amDiaAvg = days.mapNotNull { it.bpAmDiastolicAvg }.takeIf { it.isNotEmpty() }?.average()
     val pmSysAvg = days.mapNotNull { it.bpPmSystolicAvg }.takeIf { it.isNotEmpty() }?.average()
@@ -407,7 +775,6 @@ private fun BloodPressureChartCard(
                 )
             }
 
-            // 7D vs 30D AHA Summary Pills
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -416,11 +783,31 @@ private fun BloodPressureChartCard(
                 BpAhaSummaryPill(summary = bpSummary.window30d, modifier = Modifier.weight(1f))
             }
 
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(200.dp),
-            ) {
+            InteractiveChartFrame(
+                pointCount = days.size,
+                height = 200.dp,
+                leftGutter = 38.dp,
+                selectedIndex = selectedIdx,
+                onSelectIndex = { selectedIdx = it },
+                readoutText = { idx ->
+                    val d = days[idx]
+                    val avg = if (d.bpSystolicAvg != null && d.bpDiastolicAvg != null) {
+                        "${d.bpSystolicAvg.roundToInt()}/${d.bpDiastolicAvg.roundToInt()}"
+                    } else {
+                        "—"
+                    }
+                    buildList {
+                        add(d.date.format(axisDateFmt))
+                        add("Avg $avg")
+                        if (d.bpAmSystolicAvg != null && d.bpAmDiastolicAvg != null) {
+                            add("AM ${d.bpAmSystolicAvg.roundToInt()}/${d.bpAmDiastolicAvg.roundToInt()}")
+                        }
+                        if (d.bpPmSystolicAvg != null && d.bpPmDiastolicAvg != null) {
+                            add("PM ${d.bpPmSystolicAvg.roundToInt()}/${d.bpPmDiastolicAvg.roundToInt()}")
+                        }
+                    }.joinToString(" · ")
+                },
+            ) { bounds, measurer, activeIdx ->
                 val allValues = days.flatMap {
                     listOfNotNull(
                         it.bpSystolicAvg,
@@ -429,60 +816,72 @@ private fun BloodPressureChartCard(
                         it.bpPmSystolicAvg,
                     )
                 }
-                if (allValues.isEmpty()) return@Canvas
+                if (allValues.isEmpty()) return@InteractiveChartFrame
                 val minP = (minOf(allValues.minOrNull()!!, 60.0) - 5.0).coerceAtLeast(40.0)
                 val maxP = (maxOf(allValues.maxOrNull()!!, 145.0) + 5.0)
-                val spanP = (maxP - minP).coerceAtLeast(20.0)
-                val stepX = if (days.size > 1) size.width / (days.size - 1) else 0f
 
-                fun yFor(v: Double): Float {
-                    val frac = ((v - minP) / spanP).toFloat()
-                    return size.height - frac * size.height
-                }
+                drawHorizontalGridAndYAxis(
+                    bounds = bounds,
+                    textMeasurer = measurer,
+                    minVal = minP,
+                    maxVal = maxP,
+                    ticks = 5,
+                    gridColor = gridColor,
+                    labelColor = labelColor,
+                    formatLabel = { "${it.roundToInt()}" },
+                )
 
-                // Subtle AHA normal band (<120 sys down to 80 dia)
                 drawRect(
                     color = BpNormal.copy(alpha = 0.08f),
-                    topLeft = Offset(0f, yFor(120.0)),
-                    size = Size(size.width, (yFor(60.0) - yFor(120.0)).coerceAtLeast(0f)),
+                    topLeft = Offset(bounds.left, bounds.yForValue(120.0, minP, maxP)),
+                    size = Size(
+                        bounds.width,
+                        (bounds.yForValue(60.0, minP, maxP) - bounds.yForValue(120.0, minP, maxP)).coerceAtLeast(0f),
+                    ),
                 )
 
                 listOf(120.0 to BpNormal, 130.0 to BpStage1, 140.0 to BpStage2).forEach { (thr, color) ->
-                    val y = yFor(thr)
+                    val y = bounds.yForValue(thr, minP, maxP)
                     drawLine(
-                        color = color.copy(alpha = 0.5f),
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
+                        color = color.copy(alpha = 0.55f),
+                        start = Offset(bounds.left, y),
+                        end = Offset(bounds.right, y),
                         strokeWidth = 1.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
                     )
                 }
-                drawLine(gridColor, Offset(0f, yFor(80.0)), Offset(size.width, yFor(80.0)), 1.dp.toPx())
 
-                // Vertical systolic-diastolic range bar per day
                 days.forEachIndexed { idx, d ->
-                    val x = idx * stepX
+                    val x = bounds.xForIndex(idx, days.size)
                     val sys = d.bpSystolicAvg
                     val dia = d.bpDiastolicAvg
                     if (sys != null && dia != null) {
                         drawLine(
-                            color = SleepIndigo.copy(alpha = 0.35f),
-                            start = Offset(x, yFor(sys)),
-                            end = Offset(x, yFor(dia)),
-                            strokeWidth = 4.dp.toPx(),
+                            color = SleepIndigo.copy(alpha = if (idx == activeIdx) 0.7f else 0.35f),
+                            start = Offset(x, bounds.yForValue(sys, minP, maxP)),
+                            end = Offset(x, bounds.yForValue(dia, minP, maxP)),
+                            strokeWidth = (if (idx == activeIdx) 5.5f else 4f).dp.toPx(),
                             cap = StrokeCap.Round,
                         )
                     }
                     if (showAmPmSplit) {
                         d.bpAmSystolicAvg?.let {
-                            drawCircle(color = StrainBlue, radius = 3.5.dp.toPx(), center = Offset(x - 2f, yFor(it)))
+                            drawCircle(
+                                color = StrainBlue,
+                                radius = (if (idx == activeIdx) 5f else 3.5f).dp.toPx(),
+                                center = Offset(x - 2f, bounds.yForValue(it, minP, maxP)),
+                            )
                         }
                         d.bpPmSystolicAvg?.let {
-                            drawCircle(color = BodyFatAmber, radius = 3.5.dp.toPx(), center = Offset(x + 2f, yFor(it)))
+                            drawCircle(
+                                color = BodyFatAmber,
+                                radius = (if (idx == activeIdx) 5f else 3.5f).dp.toPx(),
+                                center = Offset(x + 2f, bounds.yForValue(it, minP, maxP)),
+                            )
                         }
                     } else if (sys != null && dia != null) {
-                        drawCircle(color = BpStage2, radius = 3.5.dp.toPx(), center = Offset(x, yFor(sys)))
-                        drawCircle(color = StrainBlue, radius = 3.5.dp.toPx(), center = Offset(x, yFor(dia)))
+                        drawCircle(color = BpStage2, radius = 3.5.dp.toPx(), center = Offset(x, bounds.yForValue(sys, minP, maxP)))
+                        drawCircle(color = StrainBlue, radius = 3.5.dp.toPx(), center = Offset(x, bounds.yForValue(dia, minP, maxP)))
                     }
                 }
             }
@@ -525,32 +924,252 @@ private fun BloodPressureChartCard(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSeriesPath(
+@Composable
+private fun CompareAnyTwoChartCard(
+    days: List<DailyMetricSnapshot>,
+    weightUnit: WeightUnit,
+    moodsByDate: Map<String, MoodDaySnapshot>,
+    habitsPctByDate: Map<String, Double>,
+    expanded: Boolean,
+    primary: CompareMetric,
+    overlay: CompareMetric,
+    availableMetrics: List<CompareMetric>,
+    correlationR: Double?,
+    onToggleExpanded: () -> Unit,
+    onSelectPrimary: (CompareMetric) -> Unit,
+    onSelectOverlay: (CompareMetric) -> Unit,
+) {
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    var pickingPrimary by remember { mutableStateOf<Boolean?>(null) }
+    var selectedIdx by remember(days.size, primary, overlay) { mutableStateOf<Int?>(null) }
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Compare Any 2 Metrics", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = if (correlationR != null) {
+                            String.format(Locale.US, "%s vs. %s · r = %+.2f", primary.label, overlay.label, correlationR)
+                        } else {
+                            "Dual-axis overlay with Pearson correlation"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { pickingPrimary = true },
+                            label = { Text("A: ${primary.label}", maxLines = 1) },
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = { pickingPrimary = false },
+                            label = { Text("B: ${overlay.label}", maxLines = 1) },
+                        )
+                        correlationR?.let { r ->
+                            val badgeColor = when {
+                                abs(r) >= 0.5 -> RecoveryOptimal
+                                abs(r) >= 0.25 -> BodyFatAmber
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = badgeColor.copy(alpha = 0.14f),
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "r = %+.2f", r),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = badgeColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    val valsA = days.map { primary.extract(it, weightUnit, moodsByDate, habitsPctByDate) }
+                    val valsB = days.map { overlay.extract(it, weightUnit, moodsByDate, habitsPctByDate) }
+                    val nonNullA = valsA.filterNotNull()
+                    val nonNullB = valsB.filterNotNull()
+
+                    if (nonNullA.size < 2 && nonNullB.size < 2) {
+                        Text(
+                            text = "Not enough paired data in this window to compare these metrics.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        InteractiveChartFrame(
+                            pointCount = days.size,
+                            height = 195.dp,
+                            leftGutter = 40.dp,
+                            rightGutter = 40.dp,
+                            selectedIndex = selectedIdx,
+                            onSelectIndex = { selectedIdx = it },
+                            readoutText = { idx ->
+                                buildList {
+                                    add(days[idx].date.format(axisDateFmt))
+                                    valsA[idx]?.let { add("${primary.label}: ${primary.formatValue(it, weightUnit)}") }
+                                    valsB[idx]?.let { add("${overlay.label}: ${overlay.formatValue(it, weightUnit)}") }
+                                }.joinToString(" · ")
+                            },
+                        ) { bounds, measurer, activeIdx ->
+                            if (nonNullA.isNotEmpty()) {
+                                val minA = nonNullA.minOrNull()!!
+                                val maxA = nonNullA.maxOrNull()!!
+                                val padA = ((maxA - minA) * 0.1).coerceAtLeast(0.5)
+                                drawHorizontalGridAndYAxis(
+                                    bounds, measurer, minA - padA, maxA + padA, 4,
+                                    gridColor, StrainBlue,
+                                    formatLabel = { String.format(Locale.US, if (maxA >= 100) "%.0f" else "%.1f", it) },
+                                    rightSide = false,
+                                )
+                                drawBoundSeriesPath(
+                                    values = valsA,
+                                    bounds = bounds,
+                                    minVal = minA - padA,
+                                    maxVal = maxA + padA,
+                                    color = StrainBlue,
+                                    strokeWidthPx = 2.4.dp.toPx(),
+                                    highlightIdx = activeIdx,
+                                )
+                            }
+                            if (nonNullB.isNotEmpty()) {
+                                val minB = nonNullB.minOrNull()!!
+                                val maxB = nonNullB.maxOrNull()!!
+                                val padB = ((maxB - minB) * 0.1).coerceAtLeast(0.5)
+                                drawHorizontalGridAndYAxis(
+                                    bounds, measurer, minB - padB, maxB + padB, 4,
+                                    gridColor, BodyFatAmber,
+                                    formatLabel = { String.format(Locale.US, if (maxB >= 100) "%.0f" else "%.1f", it) },
+                                    rightSide = true,
+                                )
+                                drawBoundSeriesPath(
+                                    values = valsB,
+                                    bounds = bounds,
+                                    minVal = minB - padB,
+                                    maxVal = maxB + padB,
+                                    color = BodyFatAmber,
+                                    strokeWidthPx = 2.2.dp.toPx(),
+                                    dashed = true,
+                                    highlightIdx = activeIdx,
+                                )
+                            }
+                        }
+                        AxisLabelsRow(days)
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            LegendDot(primary.label, StrainBlue)
+                            LegendDot(overlay.label, BodyFatAmber)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pickingPrimary?.let { isPrimary ->
+        val currentSelection = if (isPrimary) primary else overlay
+        AlertDialog(
+            onDismissRequest = { pickingPrimary = null },
+            title = { Text(if (isPrimary) "Select Metric A" else "Select Metric B") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    availableMetrics.forEach { metric ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (isPrimary) onSelectPrimary(metric) else onSelectOverlay(metric)
+                                    pickingPrimary = null
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = metric == currentSelection,
+                                onClick = {
+                                    if (isPrimary) onSelectPrimary(metric) else onSelectOverlay(metric)
+                                    pickingPrimary = null
+                                },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(metric.label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pickingPrimary = null }) { Text("Close") }
+            },
+        )
+    }
+}
+
+private fun DrawScope.drawBoundSeriesPath(
     values: List<Double?>,
+    bounds: ChartPlotBounds,
     minVal: Double,
     maxVal: Double,
-    stepX: Float,
     color: Color,
     strokeWidthPx: Float,
+    dashed: Boolean = false,
+    highlightIdx: Int? = null,
 ) {
-    val span = (maxVal - minVal).coerceAtLeast(1.0)
     val path = Path()
     var started = false
     values.forEachIndexed { idx, v ->
         if (v != null) {
-            val x = idx * stepX
-            val frac = ((v - minVal) / span).toFloat().coerceIn(0f, 1f)
-            val y = size.height - frac * size.height
+            val x = bounds.xForIndex(idx, values.size)
+            val y = bounds.yForValue(v, minVal, maxVal)
             if (!started) {
                 path.moveTo(x, y)
                 started = true
             } else {
                 path.lineTo(x, y)
             }
+            if (idx == highlightIdx) {
+                drawCircle(color = color, radius = 4.5.dp.toPx(), center = Offset(x, y))
+            }
         }
     }
     if (started) {
-        drawPath(path, color, style = Stroke(strokeWidthPx, cap = StrokeCap.Round))
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(
+                width = strokeWidthPx,
+                cap = StrokeCap.Round,
+                pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 8f)) else null,
+            ),
+        )
     }
 }
 
@@ -561,7 +1180,9 @@ private fun AxisLabelsRow(days: List<DailyMetricSnapshot>) {
     val mid = days[days.size / 2].date.format(axisDateFmt)
     val last = days.last().date.format(axisDateFmt)
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 38.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(first, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

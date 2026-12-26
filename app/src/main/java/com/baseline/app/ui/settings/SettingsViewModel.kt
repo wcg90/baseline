@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.baseline.app.data.backup.BackupResult
+import com.baseline.app.data.backup.BaselineBackupRepository
 import com.baseline.app.data.bridge.BridgeImportResult
 import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.health.HealthConnectAvailability
@@ -15,12 +17,16 @@ import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.model.HabitInfo
+import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.notifications.MorningBriefEvaluator
 import com.baseline.app.notifications.MorningBriefNotificationHelper
 import com.baseline.app.notifications.MorningBriefScheduler
+import com.baseline.app.widget.BaselineWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -31,6 +37,12 @@ data class BridgeUiState(
     val messages: Map<ExternalSource, String> = emptyMap(),
 )
 
+data class BackupUiState(
+    val isBusy: Boolean = false,
+    val message: String? = null,
+    val error: String? = null,
+)
+
 data class SettingsUiState(
     val preferences: BaselinePreferences = BaselinePreferences(),
     val healthConnectStatus: HealthConnectStatus = HealthConnectStatus(HealthConnectAvailability.UNAVAILABLE),
@@ -38,6 +50,7 @@ data class SettingsUiState(
     val isSyncing: Boolean = false,
     val statusMessage: String? = null,
     val bridge: BridgeUiState = BridgeUiState(),
+    val backup: BackupUiState = BackupUiState(),
     val regimenHabits: List<HabitInfo> = emptyList(),
 )
 
@@ -46,6 +59,7 @@ class SettingsViewModel(
     private val preferencesRepository: BaselinePreferencesRepository,
     private val healthConnectManager: HealthConnectManager,
     private val externalBridgeRepository: ExternalBridgeRepository,
+    private val backupRepository: BaselineBackupRepository,
 ) : ViewModel() {
     private val hcStatus = MutableStateFlow(
         HealthConnectStatus(HealthConnectAvailability.UNAVAILABLE),
@@ -53,6 +67,7 @@ class SettingsViewModel(
     private val hasNotifPerm = MutableStateFlow(true)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val bridgeState = MutableStateFlow(BridgeUiState())
+    private val backupState = MutableStateFlow(BackupUiState())
 
     private val coreFlow = combine(
         preferencesRepository.preferencesFlow,
@@ -73,10 +88,12 @@ class SettingsViewModel(
     val uiState: StateFlow<SettingsUiState> = combine(
         coreFlow,
         bridgeState,
+        backupState,
         externalBridgeRepository.habitMetaFlow,
-    ) { core, bridge, habits ->
+    ) { core, bridge, backup, habits ->
         core.copy(
             bridge = bridge,
+            backup = backup,
             regimenHabits = habits.filter { !it.isArchived },
         )
     }.stateIn(
@@ -104,7 +121,21 @@ class SettingsViewModel(
     fun setSourcePriority(category: MetricSourceCategory, packageName: String?) {
         viewModelScope.launch {
             preferencesRepository.setSourcePriority(category, packageName)
-            statusMessage.value = "${category.label} source updated. Run re-sync to apply historically."
+            statusMessage.value = "${category.label} source updated. Run re-sync to apply cleanly."
+        }
+    }
+
+    fun setWeightUnit(context: Context, unit: WeightUnit) {
+        viewModelScope.launch {
+            preferencesRepository.setWeightUnit(unit)
+            runCatching { BaselineWidgetUpdater.refreshAll(context) }
+        }
+    }
+
+    fun setBackfillDays(days: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setBackfillDays(days)
+            statusMessage.value = "Backfill depth set to ${days} days. Run re-sync to pull older history."
         }
     }
 
@@ -124,7 +155,42 @@ class SettingsViewModel(
     fun setMorningBriefEnabled(context: Context, enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setMorningBriefEnabled(enabled)
-            MorningBriefScheduler.syncSchedule(context, enabled)
+            syncWorkerSchedule(context)
+        }
+    }
+
+    fun setWeeklyRecapEnabled(context: Context, enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setWeeklyRecapEnabled(enabled)
+            syncWorkerSchedule(context)
+        }
+    }
+
+    fun setHealthAlertsEnabled(context: Context, enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setHealthAlertsEnabled(enabled)
+            syncWorkerSchedule(context)
+        }
+    }
+
+    private suspend fun syncWorkerSchedule(context: Context) {
+        val prefs = preferencesRepository.preferencesFlow.first()
+        val anyEnabled = prefs.morningBriefEnabled || prefs.weeklyRecapEnabled || prefs.healthAlertsEnabled
+        MorningBriefScheduler.syncSchedule(context, anyEnabled)
+    }
+
+    fun sendTestBrief(context: Context) {
+        viewModelScope.launch {
+            val sent = MorningBriefEvaluator.sendTestBrief(
+                context = context,
+                repository = repository,
+                preferencesRepository = preferencesRepository,
+            )
+            statusMessage.value = if (sent) {
+                "Test Morning Brief sent."
+            } else {
+                "Grant notification permission to preview Morning Brief."
+            }
         }
     }
 
@@ -134,16 +200,60 @@ class SettingsViewModel(
         }
     }
 
-    fun runManual90DayResync() {
+    fun runManualBackfillResync() {
         viewModelScope.launch {
+            val days = preferencesRepository.preferencesFlow.first().backfillDays
             statusMessage.value = null
             val ok = repository.syncInitialOrIncremental(forceFullBackfill = true)
             hcStatus.value = healthConnectManager.getStatus()
             statusMessage.value = if (ok) {
-                "90-day re-sync complete."
+                "${days}-day re-sync complete."
             } else {
                 "Grant Health Connect permissions before syncing."
             }
+        }
+    }
+
+    fun configureAutoBackup(uri: Uri) {
+        viewModelScope.launch {
+            backupState.value = BackupUiState(isBusy = true)
+            when (val result = backupRepository.configureAutoBackup(uri)) {
+                is BackupResult.Success ->
+                    backupState.value = BackupUiState(message = "Auto-backup saved (${result.daysCount} days).")
+                is BackupResult.Error ->
+                    backupState.value = BackupUiState(error = result.message)
+            }
+        }
+    }
+
+    fun runAutoBackupNow() {
+        viewModelScope.launch {
+            backupState.value = BackupUiState(isBusy = true)
+            when (val result = backupRepository.writeAutoBackupNow()) {
+                is BackupResult.Success ->
+                    backupState.value = BackupUiState(message = "Backup updated (${result.daysCount} days).")
+                is BackupResult.Error ->
+                    backupState.value = BackupUiState(error = result.message)
+            }
+        }
+    }
+
+    fun restoreBackup(uri: Uri) {
+        viewModelScope.launch {
+            backupState.value = BackupUiState(isBusy = true)
+            when (val result = backupRepository.restoreFromUri(uri)) {
+                is BackupResult.Success ->
+                    backupState.value = BackupUiState(message = "Restored ${result.daysCount} days from backup.")
+                is BackupResult.Error ->
+                    backupState.value = BackupUiState(error = result.message)
+            }
+        }
+    }
+
+    fun disconnectAutoBackup() {
+        viewModelScope.launch {
+            backupRepository.disconnectAutoBackup()
+            backupState.value = BackupUiState(message = "Auto-backup disconnected.")
         }
     }
 

@@ -2,57 +2,255 @@ package com.baseline.app.ui.trends
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.baseline.app.data.bridge.ExternalBridgeRepository
+import com.baseline.app.data.preferences.BaselinePreferencesRepository
+import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.repository.BaselineRepository
+import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.HabitInfo
+import com.baseline.app.domain.model.HabitLogDay
+import com.baseline.app.domain.model.MoodDaySnapshot
+import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.BpSummaryCalculator
 import com.baseline.app.domain.scoring.BpTwoWindowSummary
 import com.baseline.app.domain.scoring.BpWindowSummary
+import com.baseline.app.domain.scoring.ImpactsStats
+import com.baseline.app.domain.scoring.SleepDebtCalculator
+import com.baseline.app.ui.share.GeminiShareLauncher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 
 enum class TrendRange(val label: String, val days: Int) {
     D14("14D", 14),
     D30("30D", 30),
     D90("90D", 90),
+    D180("180D", 180),
+    Y1("1Y", 365),
+}
+
+enum class StrainChartMode(val label: String) {
+    STRAIN("Strain"),
+    STEPS("Steps"),
+    CALORIES("Active kcal"),
+}
+
+enum class CompareMetric(val label: String, val unitSuffix: String) {
+    RECOVERY("Recovery", "%"),
+    STRAIN("Strain", ""),
+    HRV("HRV", "ms"),
+    RHR("RHR", "bpm"),
+    SLEEP_HOURS("Sleep", "h"),
+    WEIGHT_EWMA("Weight EWMA", ""),
+    BODY_FAT("Body Fat", "%"),
+    BP_SYSTOLIC("BP Systolic", "mmHg"),
+    STEPS("Steps", ""),
+    ACTIVE_KCAL("Active kcal", "kcal"),
+    ALCOHOL("Alcohol", "dr"),
+    NUTRITION_KCAL("Calories", "kcal"),
+    PROTEIN_G("Protein", "g"),
+    CAFFEINE_MG("Caffeine", "mg"),
+    SPO2("SpO2", "%"),
+    RESP_RATE("Resp Rate", "br/m"),
+    MOOD_PLEASANTNESS("Mood", "/6"),
+    MOOD_ENERGY("Energy", "/6"),
+    HABITS_PCT("Habits", "%"),
+    ;
+
+    fun extract(
+        day: DailyMetricSnapshot,
+        weightUnit: WeightUnit,
+        moodsByDate: Map<String, MoodDaySnapshot>,
+        habitsPctByDate: Map<String, Double>,
+    ): Double? = when (this) {
+        RECOVERY -> day.recoveryScore
+        STRAIN -> day.strainScore
+        HRV -> day.hrvRmssdMs
+        RHR -> day.restingHrBpm
+        SLEEP_HOURS -> day.sleepMinutes?.takeIf { it > 0 }?.let { it / 60.0 }
+        WEIGHT_EWMA -> (day.ewmaWeightKg ?: day.weightKg)?.let { UnitConverter.convertWeight(it, weightUnit) }
+        BODY_FAT -> day.bodyFatPct
+        BP_SYSTOLIC -> day.bpSystolicAvg
+        STEPS -> day.steps?.toDouble()
+        ACTIVE_KCAL -> day.activeCaloriesKcal
+        ALCOHOL -> day.alcoholDrinks
+        NUTRITION_KCAL -> day.nutritionCaloriesKcal
+        PROTEIN_G -> day.nutritionProteinGrams
+        CAFFEINE_MG -> day.caffeineMg
+        SPO2 -> day.spo2Pct
+        RESP_RATE -> day.respiratoryRateBpm
+        MOOD_PLEASANTNESS -> moodsByDate[day.dateIso]?.avgPleasantness
+        MOOD_ENERGY -> moodsByDate[day.dateIso]?.avgEnergy
+        HABITS_PCT -> habitsPctByDate[day.dateIso]
+    }
+
+    fun formatValue(value: Double, weightUnit: WeightUnit): String = when (this) {
+        RECOVERY, BODY_FAT, HABITS_PCT -> String.format(Locale.US, "%.0f%%", value)
+        STRAIN, STEPS, ACTIVE_KCAL, NUTRITION_KCAL, PROTEIN_G, CAFFEINE_MG -> String.format(Locale.US, "%.0f", value)
+        HRV, RHR, BP_SYSTOLIC -> String.format(Locale.US, "%.0f %s", value, unitSuffix)
+        SLEEP_HOURS -> String.format(Locale.US, "%.1fh", value)
+        WEIGHT_EWMA -> String.format(Locale.US, "%.1f %s", value, weightUnit.label)
+        ALCOHOL -> String.format(Locale.US, "%.1f dr", value)
+        SPO2 -> String.format(Locale.US, "%.1f%%", value)
+        RESP_RATE -> String.format(Locale.US, "%.1f", value)
+        MOOD_PLEASANTNESS, MOOD_ENERGY -> String.format(Locale.US, "%.1f/6", value)
+    }
 }
 
 data class TrendsUiState(
     val range: TrendRange = TrendRange.D30,
     val days: List<DailyMetricSnapshot> = emptyList(),
+    val weightUnit: WeightUnit = WeightUnit.LBS,
+    val sleepTargetMinutes: Int = SleepDebtCalculator.DEFAULT_TARGET_MINUTES,
     val bpSummary: BpTwoWindowSummary = BpTwoWindowSummary(
         window7d = BpWindowSummary(7, null, null, 0, null),
         window30d = BpWindowSummary(30, null, null, 0, null),
     ),
     val showBodyFatOverlay: Boolean = false,
     val showBpAmPmSplit: Boolean = true,
+    val showRecoverySeries: Boolean = true,
+    val showHrvSeries: Boolean = true,
+    val showRhrSeries: Boolean = true,
+    val strainMode: StrainChartMode = StrainChartMode.STRAIN,
+    val moodsByDate: Map<String, MoodDaySnapshot> = emptyMap(),
+    val habitsPctByDate: Map<String, Double> = emptyMap(),
+    val compareExpanded: Boolean = false,
+    val comparePrimary: CompareMetric = CompareMetric.HRV,
+    val compareOverlay: CompareMetric = CompareMetric.SLEEP_HOURS,
+    val availableCompareMetrics: List<CompareMetric> = emptyList(),
+    val compareCorrelationR: Double? = null,
+)
+
+private data class TrendsControls(
+    val range: TrendRange = TrendRange.D30,
+    val showBodyFat: Boolean = false,
+    val showBpSplit: Boolean = true,
+    val showRecovery: Boolean = true,
+    val showHrv: Boolean = true,
+    val showRhr: Boolean = true,
+    val strainMode: StrainChartMode = StrainChartMode.STRAIN,
+    val compareExpanded: Boolean = false,
+    val comparePrimary: CompareMetric = CompareMetric.HRV,
+    val compareOverlay: CompareMetric = CompareMetric.SLEEP_HOURS,
+)
+
+private data class TrendsExternalBundle(
+    val valenceLinked: Boolean,
+    val regimenLinked: Boolean,
+    val regimenExportMs: Long?,
+    val moods: List<MoodDaySnapshot>,
+    val habits: List<HabitInfo>,
+    val habitLogs: List<HabitLogDay>,
 )
 
 class TrendsViewModel(
     repository: BaselineRepository,
+    preferencesRepository: BaselinePreferencesRepository,
+    externalBridgeRepository: ExternalBridgeRepository,
 ) : ViewModel() {
-    private val selectedRange = MutableStateFlow(TrendRange.D30)
-    private val showBodyFat = MutableStateFlow(false)
-    private val showBpSplit = MutableStateFlow(true)
+    private val controls = MutableStateFlow(TrendsControls())
+
+    private val externalFlow = combine(
+        preferencesRepository.preferencesFlow,
+        externalBridgeRepository.moodFlow,
+        externalBridgeRepository.habitMetaFlow,
+        externalBridgeRepository.habitDailyFlow,
+    ) { prefs, moods, habits, logs ->
+        TrendsExternalBundle(
+            valenceLinked = prefs.isLinked(ExternalSource.VALENCE),
+            regimenLinked = prefs.isLinked(ExternalSource.REGIMEN),
+            regimenExportMs = prefs.regimenLastImportedExportMs,
+            moods = moods,
+            habits = habits,
+            habitLogs = logs,
+        )
+    }
 
     val uiState: StateFlow<TrendsUiState> = combine(
         repository.allDaysFlow,
-        selectedRange,
-        showBodyFat,
-        showBpSplit,
-    ) { allDays, range, bodyFat, bpSplit ->
+        preferencesRepository.preferencesFlow,
+        externalFlow,
+        controls,
+    ) { allDays, prefs, ext, ctrl ->
         val sorted = allDays.sortedBy { it.date }
-        val slice = sorted.takeLast(range.days)
+        val slice = sorted.takeLast(ctrl.range.days)
         val bpSummary = BpSummaryCalculator.summarize(sorted)
+        val moodsByDate = if (ext.valenceLinked) ext.moods.associateBy { it.dateIso } else emptyMap()
+        val habitsByDate = if (ext.regimenLinked) {
+            val exportDate = ext.regimenExportMs?.let {
+                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
+            }
+            val logsByDate = ext.habitLogs.groupBy { it.dateIso }
+            buildMap {
+                for (day in slice) {
+                    val pct = GeminiShareLauncher.computeHabitsCompletedPct(
+                        date = day.date,
+                        habits = ext.habits,
+                        logsForDate = logsByDate[day.dateIso].orEmpty(),
+                        regimenExportDate = exportDate,
+                    )
+                    if (pct != null) put(day.dateIso, pct)
+                }
+            }
+        } else {
+            emptyMap()
+        }
+
+        val availableMetrics = CompareMetric.entries.filter { metric ->
+            slice.any { metric.extract(it, prefs.weightUnit, moodsByDate, habitsByDate) != null }
+        }
+        val effectivePrimary = if (ctrl.comparePrimary in availableMetrics) {
+            ctrl.comparePrimary
+        } else {
+            availableMetrics.firstOrNull() ?: CompareMetric.HRV
+        }
+        val effectiveOverlay = if (ctrl.compareOverlay in availableMetrics) {
+            ctrl.compareOverlay
+        } else {
+            availableMetrics.firstOrNull { it != effectivePrimary } ?: effectivePrimary
+        }
+        val pairedXs = ArrayList<Double>()
+        val pairedYs = ArrayList<Double>()
+        for (d in slice) {
+            val x = effectivePrimary.extract(d, prefs.weightUnit, moodsByDate, habitsByDate)
+            val y = effectiveOverlay.extract(d, prefs.weightUnit, moodsByDate, habitsByDate)
+            if (x != null && y != null) {
+                pairedXs.add(x)
+                pairedYs.add(y)
+            }
+        }
+        val corr = if (effectivePrimary != effectiveOverlay) {
+            ImpactsStats.pearsonCorrelation(pairedXs, pairedYs)
+        } else {
+            null
+        }
+
         TrendsUiState(
-            range = range,
+            range = ctrl.range,
             days = slice,
+            weightUnit = prefs.weightUnit,
+            sleepTargetMinutes = prefs.sleepTargetMinutes,
             bpSummary = bpSummary,
-            showBodyFatOverlay = bodyFat,
-            showBpAmPmSplit = bpSplit,
+            showBodyFatOverlay = ctrl.showBodyFat,
+            showBpAmPmSplit = ctrl.showBpSplit,
+            showRecoverySeries = ctrl.showRecovery,
+            showHrvSeries = ctrl.showHrv,
+            showRhrSeries = ctrl.showRhr,
+            strainMode = ctrl.strainMode,
+            moodsByDate = moodsByDate,
+            habitsPctByDate = habitsByDate,
+            compareExpanded = ctrl.compareExpanded,
+            comparePrimary = effectivePrimary,
+            compareOverlay = effectiveOverlay,
+            availableCompareMetrics = availableMetrics,
+            compareCorrelationR = corr,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -60,15 +258,14 @@ class TrendsViewModel(
         initialValue = TrendsUiState(),
     )
 
-    fun setRange(range: TrendRange) {
-        selectedRange.value = range
-    }
-
-    fun toggleBodyFatOverlay() {
-        showBodyFat.update { !it }
-    }
-
-    fun toggleBpAmPmSplit() {
-        showBpSplit.update { !it }
-    }
+    fun setRange(range: TrendRange) = controls.update { it.copy(range = range) }
+    fun toggleBodyFatOverlay() = controls.update { it.copy(showBodyFat = !it.showBodyFat) }
+    fun toggleBpAmPmSplit() = controls.update { it.copy(showBpSplit = !it.showBpSplit) }
+    fun toggleRecoverySeries() = controls.update { it.copy(showRecovery = !it.showRecovery) }
+    fun toggleHrvSeries() = controls.update { it.copy(showHrv = !it.showHrv) }
+    fun toggleRhrSeries() = controls.update { it.copy(showRhr = !it.showRhr) }
+    fun setStrainMode(mode: StrainChartMode) = controls.update { it.copy(strainMode = mode) }
+    fun toggleCompareExpanded() = controls.update { it.copy(compareExpanded = !it.compareExpanded) }
+    fun setComparePrimary(metric: CompareMetric) = controls.update { it.copy(comparePrimary = metric) }
+    fun setCompareOverlay(metric: CompareMetric) = controls.update { it.copy(compareOverlay = metric) }
 }

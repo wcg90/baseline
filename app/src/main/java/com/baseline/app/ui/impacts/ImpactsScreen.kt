@@ -20,11 +20,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DirectionsRun
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.LocalBar
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.NoDrinks
+import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -35,6 +38,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,15 +63,20 @@ import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.UnitConverter
+import com.baseline.app.domain.model.HabitBpBucket
 import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.HabitImpactResult
+import com.baseline.app.domain.model.HabitOutcomeMetric
 import com.baseline.app.domain.model.HabitsImpactAnalysis
 import com.baseline.app.domain.model.ImpactAnalysisGroup
 import com.baseline.app.domain.model.ImpactBucket
 import com.baseline.app.domain.model.ImpactCategory
+import com.baseline.app.domain.model.ImpactsWindow
 import com.baseline.app.domain.model.SameDayMoodBucket
 import com.baseline.app.domain.model.SameDayRecoveryMoodAnalysis
+import com.baseline.app.domain.scoring.ImpactConfidence
 import com.baseline.app.domain.scoring.ImpactsCalculator
+import com.baseline.app.ui.theme.FlagMuted
 import com.baseline.app.ui.theme.RecoveryLow
 import com.baseline.app.ui.theme.RecoveryModerate
 import com.baseline.app.ui.theme.RecoveryOptimal
@@ -85,7 +96,10 @@ import kotlin.math.roundToInt
 
 data class ImpactsUiState(
     val syncedDaysCount: Int = 0,
+    val window: ImpactsWindow = ImpactsWindow.ALL,
     val soberDaysOnly: Boolean = false,
+    val habitOutcome: HabitOutcomeMetric = HabitOutcomeMetric.RECOVERY,
+    val availableHabitOutcomes: List<HabitOutcomeMetric> = listOf(HabitOutcomeMetric.RECOVERY),
     val groups: List<ImpactAnalysisGroup> = emptyList(),
     val valenceLinked: Boolean = false,
     val valenceStaleDays: Long? = null,
@@ -102,6 +116,7 @@ private data class BridgeBundle(
     val prefsRegimenLinked: Boolean,
     val valenceExportMs: Long?,
     val regimenExportMs: Long?,
+    val sleepTargetMinutes: Int,
     val moods: List<com.baseline.app.domain.model.MoodDaySnapshot>,
     val habits: List<HabitInfo>,
     val habitLogs: List<com.baseline.app.domain.model.HabitLogDay>,
@@ -113,6 +128,8 @@ class ImpactsViewModel(
     preferencesRepository: BaselinePreferencesRepository,
 ) : ViewModel() {
     private val soberOnly = MutableStateFlow(false)
+    private val selectedWindow = MutableStateFlow(ImpactsWindow.ALL)
+    private val selectedHabitOutcome = MutableStateFlow(HabitOutcomeMetric.RECOVERY)
 
     private val bridgeFlow = combine(
         preferencesRepository.preferencesFlow,
@@ -125,6 +142,7 @@ class ImpactsViewModel(
             prefsRegimenLinked = prefs.isLinked(ExternalSource.REGIMEN),
             valenceExportMs = prefs.valenceLastImportedExportMs,
             regimenExportMs = prefs.regimenLastImportedExportMs,
+            sleepTargetMinutes = prefs.sleepTargetMinutes,
             moods = moods,
             habits = habits,
             habitLogs = logs,
@@ -134,19 +152,30 @@ class ImpactsViewModel(
     val uiState: StateFlow<ImpactsUiState> = combine(
         repository.allDaysFlow,
         soberOnly,
+        selectedWindow,
+        selectedHabitOutcome,
         bridgeFlow,
-    ) { days, excludeAlcohol, bridge ->
+    ) { allDays, excludeAlcohol, window, habitOutcome, bridge ->
+        val sorted = allDays.sortedBy { it.date }
+        val days = if (window.days != null) sorted.takeLast(window.days) else sorted
+        val allowedDates = days.map { it.dateIso }.toSet()
+        val windowMoods = if (window.days != null) {
+            bridge.moods.filter { it.dateIso in allowedDates }
+        } else {
+            bridge.moods
+        }
         val zone = ZoneId.systemDefault()
         val nowMs = System.currentTimeMillis()
         val groups = ImpactsCalculator.analyze(
             days = days,
             zoneId = zone,
             excludeAlcoholConfounders = excludeAlcohol,
+            sleepTargetMinutes = bridge.sleepTargetMinutes,
         )
         val moodNextDay = if (bridge.prefsValenceLinked) {
             ImpactsCalculator.analyzeMoodNextDay(
                 days = days,
-                moods = bridge.moods,
+                moods = windowMoods,
                 excludeAlcoholConfounders = excludeAlcohol,
             )
         } else {
@@ -155,7 +184,7 @@ class ImpactsViewModel(
         val sameDayMood = if (bridge.prefsValenceLinked) {
             ImpactsCalculator.analyzeSameDayRecoveryToMood(
                 days = days,
-                moods = bridge.moods,
+                moods = windowMoods,
                 excludeAlcoholConfounders = excludeAlcohol,
             )
         } else {
@@ -169,15 +198,30 @@ class ImpactsViewModel(
                 backupExportedAtMs = bridge.regimenExportMs,
                 zoneId = zone,
                 excludeAlcoholConfounders = excludeAlcohol,
+                moods = if (bridge.prefsValenceLinked) windowMoods else emptyList(),
             )
         } else {
             null
+        }
+        val hasBp = days.any { it.bpSystolicAvg != null && it.bpDiastolicAvg != null }
+        val availableOutcomes = buildList {
+            add(HabitOutcomeMetric.RECOVERY)
+            if (bridge.prefsValenceLinked) add(HabitOutcomeMetric.MOOD)
+            if (hasBp) add(HabitOutcomeMetric.BLOOD_PRESSURE)
+        }
+        val effectiveOutcome = if (habitOutcome in availableOutcomes) {
+            habitOutcome
+        } else {
+            HabitOutcomeMetric.RECOVERY
         }
         val hiddenHabits = bridge.habits.filter { !it.isArchived && it.hiddenInImpacts }
 
         ImpactsUiState(
             syncedDaysCount = days.size,
+            window = window,
             soberDaysOnly = excludeAlcohol,
+            habitOutcome = effectiveOutcome,
+            availableHabitOutcomes = availableOutcomes,
             groups = groups,
             valenceLinked = bridge.prefsValenceLinked,
             valenceStaleDays = staleDaysIfOlderThan48h(bridge.valenceExportMs, nowMs),
@@ -192,6 +236,14 @@ class ImpactsViewModel(
 
     fun toggleSoberDaysOnly() {
         soberOnly.update { !it }
+    }
+
+    fun setWindow(window: ImpactsWindow) {
+        selectedWindow.value = window
+    }
+
+    fun setHabitOutcome(metric: HabitOutcomeMetric) {
+        selectedHabitOutcome.value = metric
     }
 
     fun setHabitHidden(habitId: Long, hidden: Boolean) {
@@ -223,6 +275,20 @@ fun ImpactsScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    ImpactsWindow.entries.forEachIndexed { index, window ->
+                        SegmentedButton(
+                            selected = state.window == window,
+                            onClick = { viewModel.setWindow(window) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = ImpactsWindow.entries.size,
+                            ),
+                        ) {
+                            Text(window.label)
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -248,7 +314,7 @@ fun ImpactsScreen(
                 }
                 if (state.soberDaysOnly) {
                     Text(
-                        text = "Excluding alcohol-confounded pairs from Activity, Sleep Timing, Mood, and Habits. Alcohol card stays unfiltered.",
+                        text = "Excluding alcohol-confounded pairs from non-Alcohol cards. Alcohol card stays unfiltered.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -286,19 +352,32 @@ fun ImpactsScreen(
         if (state.regimenLinked && state.habitsAnalysis != null) {
             val habitsAnalysis = state.habitsAnalysis!!
             item(key = "regimen_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SectionOverlayHeader(
-                        title = "Habits (Regimen)",
-                        staleDays = state.regimenStaleDays,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (habitsAnalysis.hiddenActiveCount > 0) {
-                        TextButton(onClick = { showHiddenDialog = true }) {
-                            Text("${habitsAnalysis.hiddenActiveCount} hidden")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SectionOverlayHeader(
+                            title = "Habits (Regimen)",
+                            staleDays = state.regimenStaleDays,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (habitsAnalysis.hiddenActiveCount > 0) {
+                            TextButton(onClick = { showHiddenDialog = true }) {
+                                Text("${habitsAnalysis.hiddenActiveCount} hidden")
+                            }
+                        }
+                    }
+                    if (state.availableHabitOutcomes.size > 1) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            state.availableHabitOutcomes.forEach { metric ->
+                                FilterChip(
+                                    selected = state.habitOutcome == metric,
+                                    onClick = { viewModel.setHabitOutcome(metric) },
+                                    label = { Text(metric.label) },
+                                )
+                            }
                         }
                     }
                 }
@@ -307,6 +386,7 @@ fun ImpactsScreen(
             items(habitsAnalysis.readyHabits, key = { "habit_${it.habit.habitId}" }) { habitResult ->
                 HabitImpactCard(
                     result = habitResult,
+                    outcomeMetric = state.habitOutcome,
                     onHide = { viewModel.setHabitHidden(habitResult.habit.habitId, true) },
                 )
             }
@@ -461,7 +541,11 @@ private fun ImpactGroupCard(group: ImpactAnalysisGroup) {
     val icon = when (group.category) {
         ImpactCategory.ALCOHOL -> Icons.Outlined.LocalBar
         ImpactCategory.ACTIVITY -> Icons.AutoMirrored.Outlined.DirectionsRun
+        ImpactCategory.HIGH_STRAIN -> Icons.Outlined.LocalFireDepartment
+        ImpactCategory.SLEEP_DURATION -> Icons.Outlined.Bedtime
         ImpactCategory.SLEEP_TIMING -> Icons.Outlined.Bedtime
+        ImpactCategory.CAFFEINE -> Icons.Outlined.Coffee
+        ImpactCategory.PROTEIN -> Icons.Outlined.Restaurant
         ImpactCategory.MOOD_NEXT_DAY -> Icons.Outlined.Mood
     }
 
@@ -561,6 +645,8 @@ private fun SameDayMoodBucketRow(bucket: SameDayMoodBucket, baselineLabel: Strin
                 )
                 if (bucket.isBaseline) {
                     BaselineBadge()
+                } else if (bucket.isReady && bucket.confidence != ImpactConfidence.INSUFFICIENT) {
+                    ConfidenceBadge(confidence = bucket.confidence, pValue = bucket.pValue)
                 }
             }
             Text(
@@ -613,8 +699,14 @@ private fun SameDayMoodBucketRow(bucket: SameDayMoodBucket, baselineLabel: Strin
 @Composable
 private fun HabitImpactCard(
     result: HabitImpactResult,
+    outcomeMetric: HabitOutcomeMetric,
     onHide: () -> Unit,
 ) {
+    val subtitle = when (outcomeMetric) {
+        HabitOutcomeMetric.RECOVERY -> "Day D completion vs. Day D+1 recovery"
+        HabitOutcomeMetric.MOOD -> "Day D completion vs. Day D+1 mood (1–6)"
+        HabitOutcomeMetric.BLOOD_PRESSURE -> "Day D completion vs. Day D+1 blood pressure"
+    }
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -642,7 +734,7 @@ private fun HabitImpactCard(
                     Column {
                         Text(result.habit.name, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Day D completion vs. Day D+1 recovery",
+                            text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -658,9 +750,111 @@ private fun HabitImpactCard(
                 }
             }
 
-            ImpactBucketRow(bucket = result.notCompletedBucket, baselineLabel = "Not Completed")
-            HorizontalDivider()
-            ImpactBucketRow(bucket = result.completedBucket, baselineLabel = "Not Completed")
+            when (outcomeMetric) {
+                HabitOutcomeMetric.RECOVERY -> {
+                    ImpactBucketRow(bucket = result.notCompletedBucket, baselineLabel = "Not Completed")
+                    HorizontalDivider()
+                    ImpactBucketRow(bucket = result.completedBucket, baselineLabel = "Not Completed")
+                }
+                HabitOutcomeMetric.MOOD -> {
+                    val mood = result.moodOutcome
+                    if (mood == null) {
+                        Text(
+                            text = "Link Valence in Settings to analyze Mood impacts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        SameDayMoodBucketRow(bucket = mood.notCompletedBucket, baselineLabel = "Not Completed")
+                        HorizontalDivider()
+                        SameDayMoodBucketRow(bucket = mood.completedBucket, baselineLabel = "Not Completed")
+                    }
+                }
+                HabitOutcomeMetric.BLOOD_PRESSURE -> {
+                    val bp = result.bpOutcome
+                    if (bp == null) {
+                        Text(
+                            text = "No paired blood pressure readings for this habit yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        HabitBpBucketRow(bucket = bp.notCompletedBucket)
+                        HorizontalDivider()
+                        HabitBpBucketRow(bucket = bp.completedBucket)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HabitBpBucketRow(bucket: HabitBpBucket) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = bucket.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (bucket.isBaseline) {
+                    BaselineBadge()
+                } else if (bucket.isReady && bucket.confidence != ImpactConfidence.INSUFFICIENT) {
+                    ConfidenceBadge(confidence = bucket.confidence, pValue = bucket.pValue)
+                }
+            }
+            Text(
+                text = "n = ${bucket.sampleCount}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!bucket.isReady) {
+            WarmupBar(sampleCount = bucket.sampleCount, minRequired = bucket.minRequired)
+        } else {
+            val useDelta = !bucket.isBaseline && bucket.deltaSystolic != null
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ImpactMetricCell(
+                    label = "Systolic",
+                    value = if (useDelta) {
+                        UnitConverter.formatSigned(bucket.deltaSystolic, 1, "mmHg")
+                    } else {
+                        bucket.avgSystolic?.let { "${it.roundToInt()} mmHg" } ?: "—"
+                    },
+                    valueColor = deltaColor(
+                        if (useDelta) bucket.deltaSystolic else null,
+                        higherIsBetter = false,
+                        threshold = 1.0,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                ImpactMetricCell(
+                    label = "Diastolic",
+                    value = if (!bucket.isBaseline && bucket.deltaDiastolic != null) {
+                        UnitConverter.formatSigned(bucket.deltaDiastolic, 1, "mmHg")
+                    } else {
+                        bucket.avgDiastolic?.let { "${it.roundToInt()} mmHg" } ?: "—"
+                    },
+                    valueColor = deltaColor(
+                        if (!bucket.isBaseline) bucket.deltaDiastolic else null,
+                        higherIsBetter = false,
+                        threshold = 1.0,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -716,6 +910,8 @@ private fun ImpactBucketRow(
                 )
                 if (bucket.isBaseline) {
                     BaselineBadge()
+                } else if (bucket.isReady && bucket.confidence != ImpactConfidence.INSUFFICIENT) {
+                    ConfidenceBadge(confidence = bucket.confidence, pValue = bucket.pValue)
                 }
             }
             Text(
@@ -803,6 +999,35 @@ private fun BaselineBadge() {
             text = "Baseline",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun ConfidenceBadge(
+    confidence: ImpactConfidence,
+    pValue: Double?,
+) {
+    val color = when (confidence) {
+        ImpactConfidence.STRONG -> RecoveryOptimal
+        ImpactConfidence.LIKELY -> RecoveryModerate
+        ImpactConfidence.NOISE -> FlagMuted
+        ImpactConfidence.INSUFFICIENT -> FlagMuted
+    }
+    val text = if (pValue != null && confidence != ImpactConfidence.NOISE) {
+        String.format(Locale.US, "%s · p=%.2f", confidence.label, pValue)
+    } else {
+        confidence.label
+    }
+    Surface(
+        color = color.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }

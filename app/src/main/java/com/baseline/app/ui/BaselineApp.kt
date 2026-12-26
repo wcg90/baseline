@@ -39,6 +39,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.baseline.app.di.AppContainer
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.TrendSection
+import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.scoring.ImpactsCalculator
 import com.baseline.app.ui.impacts.ImpactsScreen
 import com.baseline.app.ui.impacts.ImpactsViewModel
 import com.baseline.app.ui.navigation.AppDestination
@@ -67,6 +70,19 @@ fun BaselineApp(container: AppContainer) {
     var showGeminiSheet by remember { mutableStateOf(false) }
     var geminiExportDays by remember { mutableStateOf<List<DailyMetricSnapshot>>(emptyList()) }
     var geminiExternalContext by remember { mutableStateOf(ExternalCsvContext()) }
+    var geminiWeightUnit by remember { mutableStateOf(WeightUnit.LBS) }
+    var geminiImpactsLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingTrendSection by remember { mutableStateOf<TrendSection?>(null) }
+
+    val navigateToTab: (AppDestination) -> Unit = { tab ->
+        navController.navigate(tab.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     val enterEffectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val exitEffectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
@@ -128,7 +144,21 @@ fun BaselineApp(container: AppContainer) {
                                     val exportDate = prefs.regimenLastImportedExportMs?.let {
                                         Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
                                     }
+                                    val impactGroups = ImpactsCalculator.analyze(
+                                        days = days,
+                                        sleepTargetMinutes = prefs.sleepTargetMinutes,
+                                    )
+                                    val summaryLines = impactGroups.flatMap { group ->
+                                        group.buckets.filter { !it.isBaseline && it.isReady && it.deltaRecovery != null }
+                                            .map { b ->
+                                                val sign = if ((b.deltaRecovery ?: 0.0) >= 0.0) "+" else ""
+                                                "${group.category.title} (${b.label}, n=${b.sampleCount}): " +
+                                                    "${sign}${Math.round(b.deltaRecovery ?: 0.0)}% next-day recovery (${b.confidence.label})"
+                                            }
+                                    }
                                     geminiExportDays = days
+                                    geminiWeightUnit = prefs.weightUnit
+                                    geminiImpactsLines = summaryLines
                                     geminiExternalContext = ExternalCsvContext(
                                         valenceLinked = valenceLinked,
                                         moodsByDate = moodsByDate,
@@ -170,15 +200,7 @@ fun BaselineApp(container: AppContainer) {
                         val iconVector = if (selected) tab.selectedIcon else tab.unselectedIcon
                         NavigationBarItem(
                             selected = selected,
-                            onClick = {
-                                navController.navigate(tab.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTab(tab) },
                             icon = {
                                 iconVector?.let { icon ->
                                     Icon(imageVector = icon, contentDescription = tab.label)
@@ -217,11 +239,22 @@ fun BaselineApp(container: AppContainer) {
                                 launchSingleTop = true
                             }
                         },
+                        onOpenTrends = { section ->
+                            pendingTrendSection = section
+                            navigateToTab(AppDestination.Trends)
+                        },
+                        onOpenImpacts = {
+                            navigateToTab(AppDestination.Impacts)
+                        },
                     )
                 }
                 composable(AppDestination.Trends.route) {
                     val vm: TrendsViewModel = viewModel(factory = container.viewModelFactory)
-                    TrendsScreen(viewModel = vm)
+                    TrendsScreen(
+                        viewModel = vm,
+                        requestedSection = pendingTrendSection,
+                        onConsumedRequestedSection = { pendingTrendSection = null },
+                    )
                 }
                 composable(AppDestination.Impacts.route) {
                     val vm: ImpactsViewModel = viewModel(factory = container.viewModelFactory)
@@ -239,6 +272,8 @@ fun BaselineApp(container: AppContainer) {
         GeminiExportBottomSheet(
             allDays = geminiExportDays,
             externalContext = geminiExternalContext,
+            weightUnit = geminiWeightUnit,
+            impactsSummaryLines = geminiImpactsLines,
             onDismiss = { showGeminiSheet = false },
         )
     }

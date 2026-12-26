@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.baseline.app.domain.LogicalClock
+import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.SleepDebtCalculator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -45,12 +46,26 @@ class BaselinePreferencesRepository(private val context: Context) {
                 ?: SleepDebtCalculator.DEFAULT_TARGET_MINUTES,
             dayCutoffHour = prefs[KEY_DAY_CUTOFF_HOUR]
                 ?: LogicalClock.DEFAULT_CUTOFF_HOUR,
+            weightUnit = prefs[KEY_WEIGHT_UNIT]?.let { raw ->
+                runCatching { WeightUnit.valueOf(raw) }.getOrNull()
+            } ?: WeightUnit.LBS,
+            backfillDays = prefs[KEY_BACKFILL_DAYS]?.takeIf {
+                it in BaselinePreferences.SUPPORTED_BACKFILL_DAYS
+            } ?: BaselinePreferences.DEFAULT_BACKFILL_DAYS,
             initialBackfillCompleted = prefs[KEY_INITIAL_BACKFILL_COMPLETED] ?: false,
             lastSyncEpochMs = prefs[KEY_LAST_SYNC_EPOCH_MS],
             morningBriefEnabled = prefs[KEY_MORNING_BRIEF_ENABLED] ?: true,
             morningBriefWindowStartHour = prefs[KEY_MORNING_BRIEF_START_HOUR] ?: 7,
             morningBriefWindowEndHour = prefs[KEY_MORNING_BRIEF_END_HOUR] ?: 11,
             lastBriefSentDateIso = prefs[KEY_LAST_BRIEF_SENT_DATE_ISO],
+            weeklyRecapEnabled = prefs[KEY_WEEKLY_RECAP_ENABLED] ?: false,
+            lastWeeklyRecapWeekIso = prefs[KEY_LAST_WEEKLY_RECAP_WEEK_ISO],
+            healthAlertsEnabled = prefs[KEY_HEALTH_ALERTS_ENABLED] ?: true,
+            lastHealthAlertKey = prefs[KEY_LAST_HEALTH_ALERT_KEY],
+            autoBackupUri = prefs[KEY_AUTO_BACKUP_URI],
+            autoBackupDisplayName = prefs[KEY_AUTO_BACKUP_DISPLAY_NAME],
+            autoBackupLastExportMs = prefs[KEY_AUTO_BACKUP_LAST_EXPORT_MS],
+            autoBackupPermissionLost = prefs[KEY_AUTO_BACKUP_PERMISSION_LOST] ?: false,
             valenceBackupUri = prefs[extUriKey(ExternalSource.VALENCE)],
             valenceDisplayName = prefs[extNameKey(ExternalSource.VALENCE)],
             valenceLastImportedExportMs = prefs[extImportedKey(ExternalSource.VALENCE)],
@@ -127,6 +142,81 @@ class BaselinePreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setWeightUnit(unit: WeightUnit) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_WEIGHT_UNIT] = unit.name
+        }
+    }
+
+    suspend fun setBackfillDays(days: Int) {
+        val clamped = if (days in BaselinePreferences.SUPPORTED_BACKFILL_DAYS) {
+            days
+        } else {
+            BaselinePreferences.DEFAULT_BACKFILL_DAYS
+        }
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_BACKFILL_DAYS] = clamped
+        }
+    }
+
+    suspend fun setWeeklyRecapEnabled(enabled: Boolean) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_WEEKLY_RECAP_ENABLED] = enabled
+        }
+    }
+
+    suspend fun markWeeklyRecapSent(weekIso: String) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_LAST_WEEKLY_RECAP_WEEK_ISO] = weekIso
+        }
+    }
+
+    suspend fun setHealthAlertsEnabled(enabled: Boolean) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_HEALTH_ALERTS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun markHealthAlertSent(alertKey: String) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_LAST_HEALTH_ALERT_KEY] = alertKey
+        }
+    }
+
+    suspend fun setAutoBackupFile(uri: String, displayName: String?) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_AUTO_BACKUP_URI] = uri
+            if (displayName.isNullOrBlank()) {
+                prefs.remove(KEY_AUTO_BACKUP_DISPLAY_NAME)
+            } else {
+                prefs[KEY_AUTO_BACKUP_DISPLAY_NAME] = displayName
+            }
+            prefs[KEY_AUTO_BACKUP_PERMISSION_LOST] = false
+        }
+    }
+
+    suspend fun markAutoBackupExported(epochMs: Long) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_AUTO_BACKUP_LAST_EXPORT_MS] = epochMs
+            prefs[KEY_AUTO_BACKUP_PERMISSION_LOST] = false
+        }
+    }
+
+    suspend fun setAutoBackupPermissionLost(lost: Boolean) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_AUTO_BACKUP_PERMISSION_LOST] = lost
+        }
+    }
+
+    suspend fun clearAutoBackup() {
+        context.baselineDataStore.edit { prefs ->
+            prefs.remove(KEY_AUTO_BACKUP_URI)
+            prefs.remove(KEY_AUTO_BACKUP_DISPLAY_NAME)
+            prefs.remove(KEY_AUTO_BACKUP_LAST_EXPORT_MS)
+            prefs.remove(KEY_AUTO_BACKUP_PERMISSION_LOST)
+        }
+    }
+
     suspend fun linkExternalSource(source: ExternalSource, uri: String, displayName: String?) {
         context.baselineDataStore.edit { prefs ->
             prefs[extUriKey(source)] = uri
@@ -179,6 +269,16 @@ class BaselinePreferencesRepository(private val context: Context) {
         private val KEY_MORNING_BRIEF_START_HOUR = intPreferencesKey("morning_brief_start_hour")
         private val KEY_MORNING_BRIEF_END_HOUR = intPreferencesKey("morning_brief_end_hour")
         private val KEY_LAST_BRIEF_SENT_DATE_ISO = stringPreferencesKey("last_brief_sent_date_iso")
+        private val KEY_WEIGHT_UNIT = stringPreferencesKey("weight_unit")
+        private val KEY_BACKFILL_DAYS = intPreferencesKey("backfill_days")
+        private val KEY_WEEKLY_RECAP_ENABLED = booleanPreferencesKey("weekly_recap_enabled")
+        private val KEY_LAST_WEEKLY_RECAP_WEEK_ISO = stringPreferencesKey("last_weekly_recap_week_iso")
+        private val KEY_HEALTH_ALERTS_ENABLED = booleanPreferencesKey("health_alerts_enabled")
+        private val KEY_LAST_HEALTH_ALERT_KEY = stringPreferencesKey("last_health_alert_key")
+        private val KEY_AUTO_BACKUP_URI = stringPreferencesKey("auto_backup_uri")
+        private val KEY_AUTO_BACKUP_DISPLAY_NAME = stringPreferencesKey("auto_backup_display_name")
+        private val KEY_AUTO_BACKUP_LAST_EXPORT_MS = longPreferencesKey("auto_backup_last_export_ms")
+        private val KEY_AUTO_BACKUP_PERMISSION_LOST = booleanPreferencesKey("auto_backup_permission_lost")
 
         private fun priorityKey(category: MetricSourceCategory) =
             stringPreferencesKey("source_priority_${category.name.lowercase()}")
