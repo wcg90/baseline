@@ -218,12 +218,13 @@ class HealthConnectManager(private val context: Context) {
             val preferredSleep = prefs.preferredPackageFor(MetricSourceCategory.SLEEP)
             val sleepOriginFilter = originFilter(preferredSleep)
             val sleepReadStart = SleepAggregationHelper.widenReadStart(rangeStart)
-            val sleepRecords = readAllRecordsOrNull<SleepSessionRecord>(
+            val sleepResult = readAllRecordsResult<SleepSessionRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(sleepReadStart, rangeEnd),
             )
-            if (sleepRecords != null) {
-                syncedPermissions.add(PERM_SLEEP)
+            if (sleepResult != null) {
+                if (sleepResult.completed) syncedPermissions.add(PERM_SLEEP)
+                val sleepRecords = sleepResult.records
                 sleepRecords.forEach { rec ->
                     discovered.getValue(MetricSourceCategory.SLEEP).add(rec.metadata.dataOrigin.packageName)
                 }
@@ -297,12 +298,14 @@ class HealthConnectManager(private val context: Context) {
         if (PERM_STEPS in granted) {
             val preferredSteps = prefs.preferredPackageFor(MetricSourceCategory.STEPS)
             val stepsOriginFilter = originFilter(preferredSteps)
-            val stepRecords = readAllRecordsOrNull<StepsRecord>(
+            val stepDiscoveryStatus = forEachRecordPage<StepsRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
-            )
-            stepRecords?.forEach { rec ->
-                discovered.getValue(MetricSourceCategory.STEPS).add(rec.metadata.dataOrigin.packageName)
+                maxPages = STEPS_DISCOVERY_MAX_PAGES,
+            ) { page ->
+                page.forEach { rec ->
+                    discovered.getValue(MetricSourceCategory.STEPS).add(rec.metadata.dataOrigin.packageName)
+                }
             }
             val periodStepsOk = runCatching {
                 val periodStart = startDate.atTime(cutoffHour, 0)
@@ -327,7 +330,7 @@ class HealthConnectManager(private val context: Context) {
             if (periodStepsOk) {
                 syncedPermissions.add(PERM_STEPS)
             } else {
-                var anyOk = stepRecords != null
+                var anyOk = stepDiscoveryStatus != null
                 for (day in days) {
                     val (dayStart, dayEnd) = LogicalClock.logicalDayWindow(day, zoneId, cutoffHour)
                     val totalResult = runCatching {
@@ -392,80 +395,117 @@ class HealthConnectManager(private val context: Context) {
             }
         }
 
-        // 4. Exercise Sessions (workouts count & duration)
+        // 4. Exercise Sessions (single-source filter + overlapping-interval merge)
         if (PERM_EXERCISE in granted) {
-            val workouts = readAllRecordsOrNull<ExerciseSessionRecord>(
+            val preferredWorkouts = prefs.preferredPackageFor(MetricSourceCategory.WORKOUTS)
+            val workoutResult = readAllRecordsResult<ExerciseSessionRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
             )
-            if (workouts != null) {
-                syncedPermissions.add(PERM_EXERCISE)
-                workouts
-                    .groupBy { LogicalClock.logicalDate(it.startTime, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        val acc = accumulators[date] ?: return@forEach
-                        acc.workoutCount = list.size
-                        acc.workoutMinutes = list.sumOf {
-                            Duration.between(it.startTime, it.endTime).toMinutes().toInt().coerceAtLeast(0)
-                        }
-                    }
+            if (workoutResult != null) {
+                if (workoutResult.completed) syncedPermissions.add(PERM_EXERCISE)
+                val spans = workoutResult.records.map { rec ->
+                    val pkg = rec.metadata.dataOrigin.packageName
+                    discovered.getValue(MetricSourceCategory.WORKOUTS).add(pkg)
+                    WorkoutSpan(
+                        startTime = rec.startTime,
+                        endTime = rec.endTime,
+                        packageName = pkg,
+                    )
+                }
+                WorkoutAggregationHelper.aggregateByDate(
+                    spans = spans,
+                    preferredPackage = preferredWorkouts,
+                    zoneId = zoneId,
+                    cutoffHour = cutoffHour,
+                ).forEach { (date, summary) ->
+                    val acc = accumulators[date] ?: return@forEach
+                    acc.workoutCount = summary.workoutCount
+                    acc.workoutMinutes = summary.workoutMinutes
+                }
             }
         }
 
-        // 5. HRV (RMSSD)
+        // 5. HRV (RMSSD) — streamed per (date, package), category-wide single-source selection
         if (PERM_HRV in granted) {
             val preferred = prefs.preferredPackageFor(MetricSourceCategory.HRV)
-            val records = readAllRecordsOrNull<HeartRateVariabilityRmssdRecord>(
+            val buckets = HashMap<LocalDate, HashMap<String, RunningAverage>>()
+            val status = forEachRecordPage<HeartRateVariabilityRmssdRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
-            )
-            if (records != null) {
-                syncedPermissions.add(PERM_HRV)
-                records.forEach { rec ->
-                    discovered.getValue(MetricSourceCategory.HRV).add(rec.metadata.dataOrigin.packageName)
+            ) { page ->
+                for (rec in page) {
+                    val pkg = rec.metadata.dataOrigin.packageName
+                    discovered.getValue(MetricSourceCategory.HRV).add(pkg)
+                    val date = LogicalClock.logicalDate(rec.time, zoneId, cutoffHour)
+                    buckets.getOrPut(date) { HashMap() }
+                        .getOrPut(pkg) { RunningAverage() }
+                        .add(rec.heartRateVariabilityMillis)
                 }
-                filterBySource(records, preferred)
-                    .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        accumulators[date]?.hrvRmssdMs = list.map { it.heartRateVariabilityMillis }.average()
-                    }
+            }
+            if (status != null) {
+                if (status.completed) syncedPermissions.add(PERM_HRV)
+                HealthSourceSelector.selectDailyAverages(
+                    bucketsByDateAndPkg = buckets,
+                    category = MetricSourceCategory.HRV,
+                    preferredPackage = preferred,
+                    categoryWide = true,
+                ).forEach { (date, avg) ->
+                    accumulators[date]?.hrvRmssdMs = avg
+                }
             }
         }
 
-        // 6. Resting Heart Rate
+        // 6. Resting Heart Rate — streamed per (date, package), category-wide single-source selection
         if (PERM_RESTING_HR in granted) {
             val preferred = prefs.preferredPackageFor(MetricSourceCategory.RESTING_HR)
-            val records = readAllRecordsOrNull<RestingHeartRateRecord>(
+            val buckets = HashMap<LocalDate, HashMap<String, RunningAverage>>()
+            val status = forEachRecordPage<RestingHeartRateRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
-            )
-            if (records != null) {
-                syncedPermissions.add(PERM_RESTING_HR)
-                records.forEach { rec ->
-                    discovered.getValue(MetricSourceCategory.RESTING_HR).add(rec.metadata.dataOrigin.packageName)
+            ) { page ->
+                for (rec in page) {
+                    val pkg = rec.metadata.dataOrigin.packageName
+                    discovered.getValue(MetricSourceCategory.RESTING_HR).add(pkg)
+                    val date = LogicalClock.logicalDate(rec.time, zoneId, cutoffHour)
+                    buckets.getOrPut(date) { HashMap() }
+                        .getOrPut(pkg) { RunningAverage() }
+                        .add(rec.beatsPerMinute.toDouble())
                 }
-                filterBySource(records, preferred)
-                    .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        accumulators[date]?.restingHrBpm = list.map { it.beatsPerMinute.toDouble() }.average()
-                    }
+            }
+            if (status != null) {
+                if (status.completed) syncedPermissions.add(PERM_RESTING_HR)
+                HealthSourceSelector.selectDailyAverages(
+                    bucketsByDateAndPkg = buckets,
+                    category = MetricSourceCategory.RESTING_HR,
+                    preferredPackage = preferred,
+                    categoryWide = true,
+                ).forEach { (date, avg) ->
+                    accumulators[date]?.restingHrBpm = avg
+                }
             }
         }
 
-        // 7. Weight, Body Fat, Lean Body Mass (share WEIGHT_BODY_COMP source preference)
+        // 7. Weight, Body Fat, Lean Body Mass (share WEIGHT_BODY_COMP category-wide single-source selection)
         val preferredBodyComp = prefs.preferredPackageFor(MetricSourceCategory.WEIGHT_BODY_COMP)
         if (PERM_WEIGHT in granted) {
-            val records = readAllRecordsOrNull<WeightRecord>(
+            val result = readAllRecordsResult<WeightRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
             )
-            if (records != null) {
-                syncedPermissions.add(PERM_WEIGHT)
-                records.forEach { rec ->
+            if (result != null) {
+                if (result.completed) syncedPermissions.add(PERM_WEIGHT)
+                result.records.forEach { rec ->
                     discovered.getValue(MetricSourceCategory.WEIGHT_BODY_COMP)
                         .add(rec.metadata.dataOrigin.packageName)
                 }
-                filterBySource(records, preferredBodyComp)
+                HealthSourceSelector.filterCategorySingleSource(
+                    items = result.records,
+                    category = MetricSourceCategory.WEIGHT_BODY_COMP,
+                    preferredPackage = preferredBodyComp,
+                    packageOf = { it.metadata.dataOrigin.packageName },
+                    dateOf = { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) },
+                )
                     .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
                     .forEach { (date, list) ->
                         accumulators[date]?.weightKg = list.maxByOrNull { it.time }?.weight?.inKilograms
@@ -473,17 +513,23 @@ class HealthConnectManager(private val context: Context) {
             }
         }
         if (PERM_BODY_FAT in granted) {
-            val records = readAllRecordsOrNull<BodyFatRecord>(
+            val result = readAllRecordsResult<BodyFatRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
             )
-            if (records != null) {
-                syncedPermissions.add(PERM_BODY_FAT)
-                records.forEach { rec ->
+            if (result != null) {
+                if (result.completed) syncedPermissions.add(PERM_BODY_FAT)
+                result.records.forEach { rec ->
                     discovered.getValue(MetricSourceCategory.WEIGHT_BODY_COMP)
                         .add(rec.metadata.dataOrigin.packageName)
                 }
-                filterBySource(records, preferredBodyComp)
+                HealthSourceSelector.filterCategorySingleSource(
+                    items = result.records,
+                    category = MetricSourceCategory.WEIGHT_BODY_COMP,
+                    preferredPackage = preferredBodyComp,
+                    packageOf = { it.metadata.dataOrigin.packageName },
+                    dateOf = { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) },
+                )
                     .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
                     .forEach { (date, list) ->
                         accumulators[date]?.bodyFatPct = list.maxByOrNull { it.time }?.percentage?.value
@@ -491,17 +537,23 @@ class HealthConnectManager(private val context: Context) {
             }
         }
         if (PERM_LEAN_BODY_MASS in granted) {
-            val records = readAllRecordsOrNull<LeanBodyMassRecord>(
+            val result = readAllRecordsResult<LeanBodyMassRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
             )
-            if (records != null) {
-                syncedPermissions.add(PERM_LEAN_BODY_MASS)
-                records.forEach { rec ->
+            if (result != null) {
+                if (result.completed) syncedPermissions.add(PERM_LEAN_BODY_MASS)
+                result.records.forEach { rec ->
                     discovered.getValue(MetricSourceCategory.WEIGHT_BODY_COMP)
                         .add(rec.metadata.dataOrigin.packageName)
                 }
-                filterBySource(records, preferredBodyComp)
+                HealthSourceSelector.filterCategorySingleSource(
+                    items = result.records,
+                    category = MetricSourceCategory.WEIGHT_BODY_COMP,
+                    preferredPackage = preferredBodyComp,
+                    packageOf = { it.metadata.dataOrigin.packageName },
+                    dateOf = { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) },
+                )
                     .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
                     .forEach { (date, list) ->
                         accumulators[date]?.leanMassKg = list.maxByOrNull { it.time }?.mass?.inKilograms
@@ -509,133 +561,166 @@ class HealthConnectManager(private val context: Context) {
             }
         }
 
-        // 8. Blood Pressure (daily avg + AM/PM split)
+        // 8. Blood Pressure (daily avg + AM/PM split, per-date single-source selection)
         if (PERM_BLOOD_PRESSURE in granted) {
             val preferredBp = prefs.preferredPackageFor(MetricSourceCategory.BLOOD_PRESSURE)
-            val records = readAllRecordsOrNull<BloodPressureRecord>(
+            val result = readAllRecordsResult<BloodPressureRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
             )
-            if (records != null) {
-                syncedPermissions.add(PERM_BLOOD_PRESSURE)
-                records.forEach { rec ->
+            if (result != null) {
+                if (result.completed) syncedPermissions.add(PERM_BLOOD_PRESSURE)
+                result.records.forEach { rec ->
                     discovered.getValue(MetricSourceCategory.BLOOD_PRESSURE)
                         .add(rec.metadata.dataOrigin.packageName)
                 }
-                filterBySource(records, preferredBp)
-                    .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        val acc = accumulators[date] ?: return@forEach
-                        acc.bpSystolicAvg = list.map { it.systolic.inMillimetersOfMercury }.average()
-                        acc.bpDiastolicAvg = list.map { it.diastolic.inMillimetersOfMercury }.average()
-                        acc.bpReadingCount = list.size
+                HealthSourceSelector.filterPerDateSingleSource(
+                    items = result.records,
+                    category = MetricSourceCategory.BLOOD_PRESSURE,
+                    preferredPackage = preferredBp,
+                    packageOf = { it.metadata.dataOrigin.packageName },
+                    dateOf = { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) },
+                ).forEach { (date, list) ->
+                    val acc = accumulators[date] ?: return@forEach
+                    acc.bpSystolicAvg = list.map { it.systolic.inMillimetersOfMercury }.average()
+                    acc.bpDiastolicAvg = list.map { it.diastolic.inMillimetersOfMercury }.average()
+                    acc.bpReadingCount = list.size
 
-                        val am = list.filter { it.time.atZone(zoneId).hour < 12 }
-                        val pm = list.filter { it.time.atZone(zoneId).hour >= 12 }
-                        if (am.isNotEmpty()) {
-                            acc.bpAmSystolicAvg = am.map { it.systolic.inMillimetersOfMercury }.average()
-                            acc.bpAmDiastolicAvg = am.map { it.diastolic.inMillimetersOfMercury }.average()
-                        }
-                        if (pm.isNotEmpty()) {
-                            acc.bpPmSystolicAvg = pm.map { it.systolic.inMillimetersOfMercury }.average()
-                            acc.bpPmDiastolicAvg = pm.map { it.diastolic.inMillimetersOfMercury }.average()
-                        }
+                    val am = list.filter { it.time.atZone(zoneId).hour < 12 }
+                    val pm = list.filter { it.time.atZone(zoneId).hour >= 12 }
+                    if (am.isNotEmpty()) {
+                        acc.bpAmSystolicAvg = am.map { it.systolic.inMillimetersOfMercury }.average()
+                        acc.bpAmDiastolicAvg = am.map { it.diastolic.inMillimetersOfMercury }.average()
                     }
+                    if (pm.isNotEmpty()) {
+                        acc.bpPmSystolicAvg = pm.map { it.systolic.inMillimetersOfMercury }.average()
+                        acc.bpPmDiastolicAvg = pm.map { it.diastolic.inMillimetersOfMercury }.average()
+                    }
+                }
             }
         }
 
         // 9. Nutrition (calories, macros, caffeine + alcohol fallback heuristic if API 37 absent)
         if (PERM_NUTRITION in granted) {
             val preferredNutrition = prefs.preferredPackageFor(MetricSourceCategory.NUTRITION)
-            val records = readAllRecordsOrNull<NutritionRecord>(
+            val result = readAllRecordsResult<NutritionRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
             )
-            if (records != null) {
-                syncedPermissions.add(PERM_NUTRITION)
-                records.forEach { rec ->
+            if (result != null) {
+                if (result.completed) syncedPermissions.add(PERM_NUTRITION)
+                result.records.forEach { rec ->
                     discovered.getValue(MetricSourceCategory.NUTRITION)
                         .add(rec.metadata.dataOrigin.packageName)
                 }
-                filterBySource(records, preferredNutrition)
-                    .groupBy { LogicalClock.logicalDate(it.startTime, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        val acc = accumulators[date] ?: return@forEach
-                        val energySum = list.mapNotNull { it.energy?.inKilocalories }.sum()
-                        if (energySum > 0.0) {
-                            acc.nutritionCaloriesKcal = energySum
-                        }
-                        val proteinSum = list.mapNotNull { it.protein?.inGrams }.sum()
-                        if (proteinSum > 0.0) {
-                            acc.nutritionProteinGrams = proteinSum
-                        }
-                        val carbsSum = list.mapNotNull { it.totalCarbohydrate?.inGrams }.sum()
-                        if (carbsSum > 0.0) {
-                            acc.nutritionCarbsGrams = carbsSum
-                        }
-                        val fatSum = list.mapNotNull { it.totalFat?.inGrams }.sum()
-                        if (fatSum > 0.0) {
-                            acc.nutritionFatGrams = fatSum
-                        }
-                        val caffeineSum = list.mapNotNull { it.caffeine?.inMilligrams }.sum()
-                        if (caffeineSum > 0.0) {
-                            acc.caffeineMg = caffeineSum
-                        }
-                        val alcoholEntries = list.count { isAlcoholNutritionEntry(it.name) }
-                        if (alcoholEntries > 0) {
-                            acc.alcoholDrinks = alcoholEntries.toDouble()
-                        }
+                HealthSourceSelector.filterPerDateSingleSource(
+                    items = result.records,
+                    category = MetricSourceCategory.NUTRITION,
+                    preferredPackage = preferredNutrition,
+                    packageOf = { it.metadata.dataOrigin.packageName },
+                    dateOf = { LogicalClock.logicalDate(it.startTime, zoneId, cutoffHour) },
+                ).forEach { (date, list) ->
+                    val acc = accumulators[date] ?: return@forEach
+                    val energySum = list.mapNotNull { it.energy?.inKilocalories }.sum()
+                    if (energySum > 0.0) {
+                        acc.nutritionCaloriesKcal = energySum
                     }
+                    val proteinSum = list.mapNotNull { it.protein?.inGrams }.sum()
+                    if (proteinSum > 0.0) {
+                        acc.nutritionProteinGrams = proteinSum
+                    }
+                    val carbsSum = list.mapNotNull { it.totalCarbohydrate?.inGrams }.sum()
+                    if (carbsSum > 0.0) {
+                        acc.nutritionCarbsGrams = carbsSum
+                    }
+                    val fatSum = list.mapNotNull { it.totalFat?.inGrams }.sum()
+                    if (fatSum > 0.0) {
+                        acc.nutritionFatGrams = fatSum
+                    }
+                    val caffeineSum = list.mapNotNull { it.caffeine?.inMilligrams }.sum()
+                    if (caffeineSum > 0.0) {
+                        acc.caffeineMg = caffeineSum
+                    }
+                    val alcoholEntries = list.count { isAlcoholNutritionEntry(it.name) }
+                    if (alcoholEntries > 0) {
+                        acc.alcoholDrinks = alcoholEntries.toDouble()
+                    }
+                }
             }
         }
 
-        // 10. Optional overnight vitals: SpO2 & Respiratory Rate
+        // 10. Optional overnight vitals: SpO2 & Respiratory Rate (streamed per date/pkg, no memory blow-up)
         if (PERM_SPO2 in granted) {
             val preferredSpo2 = prefs.preferredPackageFor(MetricSourceCategory.SPO2)
-            val records = readAllRecordsOrNull<OxygenSaturationRecord>(
+            val buckets = HashMap<LocalDate, HashMap<String, RunningAverage>>()
+            val status = forEachRecordPage<OxygenSaturationRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
-            )
-            if (records != null) {
-                syncedPermissions.add(PERM_SPO2)
-                records.forEach { rec ->
-                    discovered.getValue(MetricSourceCategory.SPO2)
-                        .add(rec.metadata.dataOrigin.packageName)
+            ) { page ->
+                for (rec in page) {
+                    val pkg = rec.metadata.dataOrigin.packageName
+                    discovered.getValue(MetricSourceCategory.SPO2).add(pkg)
+                    val date = LogicalClock.logicalDate(rec.time, zoneId, cutoffHour)
+                    buckets.getOrPut(date) { HashMap() }
+                        .getOrPut(pkg) { RunningAverage() }
+                        .add(rec.percentage.value)
                 }
-                filterBySource(records, preferredSpo2)
-                    .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        accumulators[date]?.spo2Pct = list.map { it.percentage.value }.average()
-                    }
+            }
+            if (status != null) {
+                if (status.completed) syncedPermissions.add(PERM_SPO2)
+                HealthSourceSelector.selectDailyAverages(
+                    bucketsByDateAndPkg = buckets,
+                    category = MetricSourceCategory.SPO2,
+                    preferredPackage = preferredSpo2,
+                    categoryWide = false,
+                ).forEach { (date, avg) ->
+                    accumulators[date]?.spo2Pct = avg
+                }
             }
         }
 
         if (PERM_RESP_RATE in granted) {
             val preferredResp = prefs.preferredPackageFor(MetricSourceCategory.RESPIRATORY_RATE)
-            val records = readAllRecordsOrNull<RespiratoryRateRecord>(
+            val buckets = HashMap<LocalDate, HashMap<String, RunningAverage>>()
+            val status = forEachRecordPage<RespiratoryRateRecord>(
                 client = client,
                 timeRange = TimeRangeFilter.between(rangeStart, rangeEnd),
-            )
-            if (records != null) {
-                syncedPermissions.add(PERM_RESP_RATE)
-                records.forEach { rec ->
-                    discovered.getValue(MetricSourceCategory.RESPIRATORY_RATE)
-                        .add(rec.metadata.dataOrigin.packageName)
+            ) { page ->
+                for (rec in page) {
+                    val pkg = rec.metadata.dataOrigin.packageName
+                    discovered.getValue(MetricSourceCategory.RESPIRATORY_RATE).add(pkg)
+                    val date = LogicalClock.logicalDate(rec.time, zoneId, cutoffHour)
+                    buckets.getOrPut(date) { HashMap() }
+                        .getOrPut(pkg) { RunningAverage() }
+                        .add(rec.rate)
                 }
-                filterBySource(records, preferredResp)
-                    .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        accumulators[date]?.respiratoryRateBpm = list.map { it.rate }.average()
-                    }
+            }
+            if (status != null) {
+                if (status.completed) syncedPermissions.add(PERM_RESP_RATE)
+                HealthSourceSelector.selectDailyAverages(
+                    bucketsByDateAndPkg = buckets,
+                    category = MetricSourceCategory.RESPIRATORY_RATE,
+                    preferredPackage = preferredResp,
+                    categoryWide = false,
+                ).forEach { (date, avg) ->
+                    accumulators[date]?.respiratoryRateBpm = avg
+                }
             }
         }
 
-        // 11. Android 17+ AlcoholConsumptionRecord (overrides nutrition heuristic when present)
+        // 11. Android 17+ AlcoholConsumptionRecord (deduplicated per source/date; overrides nutrition heuristic)
         if (Build.VERSION.SDK_INT >= MIN_ALCOHOL_API && alcoholGranted) {
-            val alcoholCounts = readAlcoholCountsByDateOrNull(startDate, endDate, zoneId)
-            if (alcoholCounts != null) {
-                syncedPermissions.add(READ_ALCOHOL_PERMISSION)
-                for ((date, count) in alcoholCounts) {
+            val preferredAlcohol = prefs.preferredPackageFor(MetricSourceCategory.ALCOHOL)
+            val alcoholResult = readAlcoholCountsByDateOrNull(
+                startDate = startDate,
+                endDate = endDate,
+                zoneId = zoneId,
+                preferredPackage = preferredAlcohol,
+            )
+            if (alcoholResult != null) {
+                discovered.getValue(MetricSourceCategory.ALCOHOL).addAll(alcoholResult.discoveredPackages)
+                if (alcoholResult.completed) syncedPermissions.add(READ_ALCOHOL_PERMISSION)
+                for ((date, count) in alcoholResult.countsByDate) {
                     accumulators[date]?.alcoholDrinks = count.toDouble()
                 }
             }
@@ -656,13 +741,16 @@ class HealthConnectManager(private val context: Context) {
         return if (preferredPackage.isNullOrBlank()) emptySet() else setOf(DataOrigin(preferredPackage))
     }
 
-    private fun <T : Record> filterBySource(records: List<T>, preferredPackage: String?): List<T> {
-        return if (preferredPackage.isNullOrBlank()) {
-            records
-        } else {
-            records.filter { it.metadata.dataOrigin.packageName == preferredPackage }
-        }
-    }
+    private data class PagedRecordsResult<T>(
+        val records: List<T>,
+        val completed: Boolean,
+    )
+
+    private data class AlcoholReadResult(
+        val countsByDate: Map<LocalDate, Int>,
+        val discoveredPackages: Set<String>,
+        val completed: Boolean,
+    )
 
     private fun isAlcoholNutritionEntry(name: String?): Boolean {
         if (name.isNullOrBlank()) return false
@@ -670,37 +758,53 @@ class HealthConnectManager(private val context: Context) {
         return ALCOHOL_KEYWORDS.any { it in lower }
     }
 
-    private suspend inline fun <reified T : Record> readAllRecordsOrNull(
+    private suspend inline fun <reified T : Record> forEachRecordPage(
         client: HealthConnectClient,
         timeRange: TimeRangeFilter,
-    ): List<T>? = runCatching {
-        val all = ArrayList<T>()
-        var pageToken: String? = null
-        var pages = 0
-        while (pages < MAX_PAGES) {
-            val response = client.readRecords(
-                ReadRecordsRequest(
-                    recordType = T::class,
-                    timeRangeFilter = timeRange,
-                    pageSize = PAGE_SIZE,
-                    pageToken = pageToken,
-                ),
-            )
-            all.addAll(response.records)
-            pages += 1
-            val next = response.pageToken
-            if (next.isNullOrEmpty() || next == pageToken) break
-            pageToken = next
-        }
-        all
+        maxPages: Int = MAX_PAGES,
+        crossinline onPage: (List<T>) -> Unit,
+    ): PaginatedReadStatus? = runCatching {
+        consumeAllPages(
+            maxPages = maxPages,
+            fetchPage = { token ->
+                val response = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = T::class,
+                        timeRangeFilter = timeRange,
+                        ascendingOrder = false,
+                        pageSize = PAGE_SIZE,
+                        pageToken = token,
+                    ),
+                )
+                PageSlice(items = response.records, nextPageToken = response.pageToken)
+            },
+            onPage = { page -> onPage(page) },
+        )
     }.getOrNull()
+
+    private suspend inline fun <reified T : Record> readAllRecordsResult(
+        client: HealthConnectClient,
+        timeRange: TimeRangeFilter,
+        maxPages: Int = MAX_PAGES,
+    ): PagedRecordsResult<T>? {
+        val all = ArrayList<T>()
+        val status = forEachRecordPage<T>(
+            client = client,
+            timeRange = timeRange,
+            maxPages = maxPages,
+        ) { page ->
+            all.addAll(page)
+        } ?: return null
+        return PagedRecordsResult(records = all, completed = status.completed)
+    }
 
     @RequiresApi(MIN_ALCOHOL_API)
     private suspend fun readAlcoholCountsByDateOrNull(
         startDate: LocalDate,
         endDate: LocalDate,
         zoneId: ZoneId,
-    ): Map<LocalDate, Int>? = runCatching {
+        preferredPackage: String?,
+    ): AlcoholReadResult? = runCatching {
         val platformManager =
             context.getSystemService(android.health.connect.HealthConnectManager::class.java)
                 ?: return@runCatching null
@@ -709,38 +813,52 @@ class HealthConnectManager(private val context: Context) {
             .setEndTime(endDate.plusDays(1).atStartOfDay())
             .build()
         val executor = Dispatchers.IO.asExecutor()
-        val records = ArrayList<AlcoholConsumptionRecord>()
+        val countsByDateAndPkg = HashMap<LocalDate, HashMap<String, Int>>()
+        val discoveredPackages = linkedSetOf<String>()
         var pageToken: Long? = null
         var pages = 0
+        var completed = false
         while (pages < MAX_PAGES) {
             val reqBuilder = ReadRecordsRequestUsingFilters.Builder(AlcoholConsumptionRecord::class.java)
                 .setTimeRangeFilter(timeFilter)
                 .setPageSize(PAGE_SIZE)
             if (pageToken == null) {
-                reqBuilder.setAscending(true)
+                reqBuilder.setAscending(false)
             } else {
                 reqBuilder.setPageToken(pageToken)
             }
             val response = awaitPlatformOutcome { receiver ->
                 platformManager.readRecords(reqBuilder.build(), executor, receiver)
             }
-            records.addAll(response.records)
+            for (rec in response.records) {
+                val d = if (rec.temporalType == AlcoholConsumptionRecord.RECORD_TEMPORAL_TYPE_LOCAL_DATE) {
+                    runCatching { rec.date }.getOrNull()
+                } else {
+                    runCatching { rec.date }.getOrNull()
+                        ?: runCatching { rec.startTime.atZone(zoneId).toLocalDate() }.getOrNull()
+                } ?: continue
+                val pkg = runCatching { rec.metadata.dataOrigin.packageName }.getOrDefault("")
+                if (pkg.isNotBlank()) discoveredPackages.add(pkg)
+                val byPkg = countsByDateAndPkg.getOrPut(d) { HashMap() }
+                byPkg[pkg] = (byPkg[pkg] ?: 0) + 1
+            }
             pages += 1
             val next = response.nextPageToken
-            if (next <= 0L || next == pageToken) break
+            if (next <= 0L || next == pageToken) {
+                completed = true
+                break
+            }
             pageToken = next
         }
-        val counts = LinkedHashMap<LocalDate, Int>()
-        for (rec in records) {
-            val d = if (rec.temporalType == AlcoholConsumptionRecord.RECORD_TEMPORAL_TYPE_LOCAL_DATE) {
-                runCatching { rec.date }.getOrNull()
-            } else {
-                runCatching { rec.date }.getOrNull()
-                    ?: runCatching { rec.startTime.atZone(zoneId).toLocalDate() }.getOrNull()
-            } ?: continue
-            counts[d] = (counts[d] ?: 0) + 1
-        }
-        counts
+        val deduplicated = HealthSourceSelector.deduplicateAlcoholCountsByDate(
+            countsByDateAndPkg = countsByDateAndPkg,
+            preferredPackage = preferredPackage,
+        )
+        AlcoholReadResult(
+            countsByDate = deduplicated,
+            discoveredPackages = discoveredPackages,
+            completed = completed,
+        )
     }.getOrNull()
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -863,8 +981,9 @@ class HealthConnectManager(private val context: Context) {
             "android.health.connect.action.MANAGE_HEALTH_PERMISSIONS"
         private const val ACTION_HEALTH_HOME_SETTINGS =
             "android.health.connect.action.HEALTH_HOME_SETTINGS"
-        private const val PAGE_SIZE = 500
-        private const val MAX_PAGES = 40
+        private const val PAGE_SIZE = 1000
+        private const val MAX_PAGES = 1000
+        private const val STEPS_DISCOVERY_MAX_PAGES = 20
 
         private val ALCOHOL_KEYWORDS = listOf(
             "beer", "wine", "vodka", "whiskey", "bourbon", "scotch", "tequila",

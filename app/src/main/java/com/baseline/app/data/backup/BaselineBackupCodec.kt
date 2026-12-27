@@ -1,6 +1,7 @@
 package com.baseline.app.data.backup
 
 import com.baseline.app.data.preferences.BaselinePreferences
+import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.WeightUnit
 import org.json.JSONArray
@@ -13,6 +14,7 @@ data class ParsedBackupSettings(
     val dayCutoffHour: Int? = null,
     val weightUnit: WeightUnit? = null,
     val backfillDays: Int? = null,
+    val sourcePriorities: Map<MetricSourceCategory, String>? = null,
 )
 
 data class ParsedBaselineBackup(
@@ -47,6 +49,16 @@ object BaselineBackupCodec {
                     put("dayCutoffHour", prefs.dayCutoffHour)
                     put("weightUnit", prefs.weightUnit.name)
                     put("backfillDays", prefs.backfillDays)
+                    val prioritiesObj = JSONObject()
+                    prefs.sourcePriorities.entries
+                        .sortedBy { it.key.name }
+                        .forEach { (category, pkg) ->
+                            val trimmed = pkg.trim()
+                            if (trimmed.isNotEmpty()) {
+                                prioritiesObj.put(category.name, trimmed)
+                            }
+                        }
+                    put("sourcePriorities", prioritiesObj)
                 },
             )
             val arr = JSONArray()
@@ -89,6 +101,20 @@ object BaselineBackupCodec {
         }
 
         val settingsObj = root.optJSONObject("settings")
+        val spObj = settingsObj?.optJSONObject("sourcePriorities")
+        val parsedPriorities: Map<MetricSourceCategory, String>? = spObj?.let { obj ->
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val category = runCatching { MetricSourceCategory.valueOf(key) }.getOrNull() ?: continue
+                    val pkg = obj.optString(key, "").trim()
+                    if (pkg.isNotEmpty()) {
+                        put(category, pkg)
+                    }
+                }
+            }
+        }
         val settings = ParsedBackupSettings(
             sleepTargetMinutes = settingsObj.optNullableInt("sleepTargetMinutes"),
             dayCutoffHour = settingsObj.optNullableInt("dayCutoffHour"),
@@ -96,6 +122,7 @@ object BaselineBackupCodec {
                 ?.takeIf { it.isNotBlank() }
                 ?.let { raw -> runCatching { WeightUnit.valueOf(raw) }.getOrNull() },
             backfillDays = settingsObj.optNullableInt("backfillDays"),
+            sourcePriorities = parsedPriorities,
         )
 
         val arr = root.optJSONArray("dailyMetrics")

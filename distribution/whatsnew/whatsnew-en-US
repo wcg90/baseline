@@ -1,0 +1,4 @@
+- Prevents duplicate workout counting by filtering to a single source and merging overlapping sessions.
+- Uses deterministic single-source selection for HRV, resting heart rate, weight, and alcohol records instead of blending across apps.
+- Preserves Health Connect source preferences in backups.
+- Prevents incomplete Health Connect pagination from clearing existing respiratory rate and biometric values.

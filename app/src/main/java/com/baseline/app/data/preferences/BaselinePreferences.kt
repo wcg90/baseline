@@ -6,6 +6,7 @@ import com.baseline.app.domain.scoring.SleepDebtCalculator
 
 enum class MetricSourceCategory(val label: String) {
     SLEEP("Sleep"),
+    WORKOUTS("Workouts"),
     HRV("HRV"),
     RESTING_HR("Resting HR"),
     WEIGHT_BODY_COMP("Weight & Body Comp"),
@@ -14,6 +15,7 @@ enum class MetricSourceCategory(val label: String) {
     SPO2("SpO2"),
     RESPIRATORY_RATE("Resp Rate"),
     NUTRITION("Nutrition"),
+    ALCOHOL("Alcohol"),
 }
 
 enum class ExternalSource(val label: String, val fileHint: String) {

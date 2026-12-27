@@ -37,40 +37,57 @@ object SnapshotMergePolicy {
         val spo2Synced = HealthConnectManager.PERM_SPO2 in syncedPermissions
         val respRateSynced = HealthConnectManager.PERM_RESP_RATE in syncedPermissions
 
+        val useIncomingSleep = sleepSynced || (inc != null && inc.hasSleepData())
+        val useIncomingExercise = exerciseSynced || (inc != null && (inc.workoutMinutes != null || inc.workoutCount != null))
+        val useIncomingBp = bpSynced || (inc != null && inc.bpSystolicAvg != null)
+        val useIncomingNutrition = nutritionSynced || (inc != null && inc.hasNutritionData())
+
         val merged = DailyMetricSnapshot(
             dateIso = dateIso,
-            hrvRmssdMs = if (hrvSynced) inc?.hrvRmssdMs else base.hrvRmssdMs,
-            restingHrBpm = if (rhrSynced) inc?.restingHrBpm else base.restingHrBpm,
-            sleepMinutes = if (sleepSynced) inc?.sleepMinutes else base.sleepMinutes,
-            sleepStartEpochMs = if (sleepSynced) inc?.sleepStartEpochMs else base.sleepStartEpochMs,
-            sleepEndEpochMs = if (sleepSynced) inc?.sleepEndEpochMs else base.sleepEndEpochMs,
-            sleepRemMinutes = if (sleepSynced) inc?.sleepRemMinutes else base.sleepRemMinutes,
-            sleepDeepMinutes = if (sleepSynced) inc?.sleepDeepMinutes else base.sleepDeepMinutes,
-            sleepLightMinutes = if (sleepSynced) inc?.sleepLightMinutes else base.sleepLightMinutes,
-            sleepAwakeMinutes = if (sleepSynced) inc?.sleepAwakeMinutes else base.sleepAwakeMinutes,
-            sleepEfficiencyPct = if (sleepSynced) inc?.sleepEfficiencyPct else base.sleepEfficiencyPct,
-            steps = if (stepsSynced) inc?.steps else base.steps,
-            activeCaloriesKcal = if (activeCalSynced) inc?.activeCaloriesKcal else base.activeCaloriesKcal,
-            workoutMinutes = if (exerciseSynced) inc?.workoutMinutes else base.workoutMinutes,
-            workoutCount = if (exerciseSynced) inc?.workoutCount else base.workoutCount,
-            weightKg = if (weightSynced) inc?.weightKg else base.weightKg,
-            bodyFatPct = if (bodyFatSynced) inc?.bodyFatPct else base.bodyFatPct,
-            leanMassKg = if (leanMassSynced) inc?.leanMassKg else base.leanMassKg,
-            bpSystolicAvg = if (bpSynced) inc?.bpSystolicAvg else base.bpSystolicAvg,
-            bpDiastolicAvg = if (bpSynced) inc?.bpDiastolicAvg else base.bpDiastolicAvg,
-            bpReadingCount = if (bpSynced) inc?.bpReadingCount else base.bpReadingCount,
-            bpAmSystolicAvg = if (bpSynced) inc?.bpAmSystolicAvg else base.bpAmSystolicAvg,
-            bpAmDiastolicAvg = if (bpSynced) inc?.bpAmDiastolicAvg else base.bpAmDiastolicAvg,
-            bpPmSystolicAvg = if (bpSynced) inc?.bpPmSystolicAvg else base.bpPmSystolicAvg,
-            bpPmDiastolicAvg = if (bpSynced) inc?.bpPmDiastolicAvg else base.bpPmDiastolicAvg,
-            alcoholDrinks = if (alcoholSynced || nutritionSynced) inc?.alcoholDrinks else base.alcoholDrinks,
-            nutritionCaloriesKcal = if (nutritionSynced) inc?.nutritionCaloriesKcal else base.nutritionCaloriesKcal,
-            nutritionProteinGrams = if (nutritionSynced) inc?.nutritionProteinGrams else base.nutritionProteinGrams,
-            nutritionCarbsGrams = if (nutritionSynced) inc?.nutritionCarbsGrams else base.nutritionCarbsGrams,
-            nutritionFatGrams = if (nutritionSynced) inc?.nutritionFatGrams else base.nutritionFatGrams,
-            caffeineMg = if (nutritionSynced) inc?.caffeineMg else base.caffeineMg,
-            spo2Pct = if (spo2Synced) inc?.spo2Pct else base.spo2Pct,
-            respiratoryRateBpm = if (respRateSynced) inc?.respiratoryRateBpm else base.respiratoryRateBpm,
+            hrvRmssdMs = if (hrvSynced) inc?.hrvRmssdMs else (inc?.hrvRmssdMs ?: base.hrvRmssdMs),
+            restingHrBpm = if (rhrSynced) inc?.restingHrBpm else (inc?.restingHrBpm ?: base.restingHrBpm),
+            sleepMinutes = if (useIncomingSleep) inc?.sleepMinutes else base.sleepMinutes,
+            sleepStartEpochMs = if (useIncomingSleep) inc?.sleepStartEpochMs else base.sleepStartEpochMs,
+            sleepEndEpochMs = if (useIncomingSleep) inc?.sleepEndEpochMs else base.sleepEndEpochMs,
+            sleepRemMinutes = if (useIncomingSleep) inc?.sleepRemMinutes else base.sleepRemMinutes,
+            sleepDeepMinutes = if (useIncomingSleep) inc?.sleepDeepMinutes else base.sleepDeepMinutes,
+            sleepLightMinutes = if (useIncomingSleep) inc?.sleepLightMinutes else base.sleepLightMinutes,
+            sleepAwakeMinutes = if (useIncomingSleep) inc?.sleepAwakeMinutes else base.sleepAwakeMinutes,
+            sleepEfficiencyPct = if (useIncomingSleep) inc?.sleepEfficiencyPct else base.sleepEfficiencyPct,
+            steps = if (stepsSynced) inc?.steps else (inc?.steps ?: base.steps),
+            activeCaloriesKcal = if (activeCalSynced) {
+                inc?.activeCaloriesKcal
+            } else {
+                inc?.activeCaloriesKcal ?: base.activeCaloriesKcal
+            },
+            workoutMinutes = if (useIncomingExercise) inc?.workoutMinutes else base.workoutMinutes,
+            workoutCount = if (useIncomingExercise) inc?.workoutCount else base.workoutCount,
+            weightKg = if (weightSynced) inc?.weightKg else (inc?.weightKg ?: base.weightKg),
+            bodyFatPct = if (bodyFatSynced) inc?.bodyFatPct else (inc?.bodyFatPct ?: base.bodyFatPct),
+            leanMassKg = if (leanMassSynced) inc?.leanMassKg else (inc?.leanMassKg ?: base.leanMassKg),
+            bpSystolicAvg = if (useIncomingBp) inc?.bpSystolicAvg else base.bpSystolicAvg,
+            bpDiastolicAvg = if (useIncomingBp) inc?.bpDiastolicAvg else base.bpDiastolicAvg,
+            bpReadingCount = if (useIncomingBp) inc?.bpReadingCount else base.bpReadingCount,
+            bpAmSystolicAvg = if (useIncomingBp) inc?.bpAmSystolicAvg else base.bpAmSystolicAvg,
+            bpAmDiastolicAvg = if (useIncomingBp) inc?.bpAmDiastolicAvg else base.bpAmDiastolicAvg,
+            bpPmSystolicAvg = if (useIncomingBp) inc?.bpPmSystolicAvg else base.bpPmSystolicAvg,
+            bpPmDiastolicAvg = if (useIncomingBp) inc?.bpPmDiastolicAvg else base.bpPmDiastolicAvg,
+            alcoholDrinks = if (alcoholSynced || nutritionSynced) {
+                inc?.alcoholDrinks
+            } else {
+                inc?.alcoholDrinks ?: base.alcoholDrinks
+            },
+            nutritionCaloriesKcal = if (useIncomingNutrition) inc?.nutritionCaloriesKcal else base.nutritionCaloriesKcal,
+            nutritionProteinGrams = if (useIncomingNutrition) inc?.nutritionProteinGrams else base.nutritionProteinGrams,
+            nutritionCarbsGrams = if (useIncomingNutrition) inc?.nutritionCarbsGrams else base.nutritionCarbsGrams,
+            nutritionFatGrams = if (useIncomingNutrition) inc?.nutritionFatGrams else base.nutritionFatGrams,
+            caffeineMg = if (useIncomingNutrition) inc?.caffeineMg else base.caffeineMg,
+            spo2Pct = if (spo2Synced) inc?.spo2Pct else (inc?.spo2Pct ?: base.spo2Pct),
+            respiratoryRateBpm = if (respRateSynced) {
+                inc?.respiratoryRateBpm
+            } else {
+                inc?.respiratoryRateBpm ?: base.respiratoryRateBpm
+            },
             recoveryScore = base.recoveryScore,
             strainScore = base.strainScore,
             ewmaWeightKg = base.ewmaWeightKg,
@@ -78,6 +95,21 @@ object SnapshotMergePolicy {
         )
 
         return if (merged.hasAnyRawData()) merged else null
+    }
+
+    private fun DailyMetricSnapshot.hasSleepData(): Boolean {
+        return sleepMinutes != null ||
+            sleepRemMinutes != null ||
+            sleepDeepMinutes != null ||
+            sleepLightMinutes != null
+    }
+
+    private fun DailyMetricSnapshot.hasNutritionData(): Boolean {
+        return nutritionCaloriesKcal != null ||
+            nutritionProteinGrams != null ||
+            nutritionCarbsGrams != null ||
+            nutritionFatGrams != null ||
+            caffeineMg != null
     }
 
     fun DailyMetricSnapshot.hasAnyRawData(): Boolean {

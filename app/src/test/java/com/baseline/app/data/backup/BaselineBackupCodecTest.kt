@@ -1,9 +1,11 @@
 package com.baseline.app.data.backup
 
 import com.baseline.app.data.preferences.BaselinePreferences
+import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.WeightUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BaselineBackupCodecTest {
@@ -74,5 +76,64 @@ class BaselineBackupCodecTest {
         val decoded = BaselineBackupCodec.decode(json)
         assertEquals(1, decoded.days.size)
         assertEquals(58.0, decoded.days.first().hrvRmssdMs!!, 0.001)
+    }
+
+    @Test
+    fun roundTripsSourcePriorities() {
+        val priorities = mapOf(
+            MetricSourceCategory.WORKOUTS to "com.fitbit.FitbitMobile",
+            MetricSourceCategory.HRV to "com.ouraring.oura",
+            MetricSourceCategory.WEIGHT_BODY_COMP to "com.withings.wiscale2",
+            MetricSourceCategory.ALCOHOL to "com.wcg90.drinktracker",
+            MetricSourceCategory.RESPIRATORY_RATE to "com.fitbit.FitbitMobile",
+        )
+        val prefs = BaselinePreferences(sourcePriorities = priorities)
+        val json = BaselineBackupCodec.encode(emptyList(), prefs, exportedAtMs = 1700000000000L)
+        val decoded = BaselineBackupCodec.decode(json)
+        assertEquals(priorities, decoded.settings.sourcePriorities)
+    }
+
+    @Test
+    fun legacyBackupWithoutSourcePriorities_decodesAsNull() {
+        val json = """
+            {
+              "app": "Baseline",
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "settings": {
+                "sleepTargetMinutes": 450,
+                "dayCutoffHour": 4,
+                "weightUnit": "LBS",
+                "backfillDays": 90
+              },
+              "dailyMetrics": []
+            }
+        """.trimIndent()
+        val decoded = BaselineBackupCodec.decode(json)
+        assertNull(decoded.settings.sourcePriorities)
+        assertEquals(450, decoded.settings.sleepTargetMinutes)
+    }
+
+    @Test
+    fun unknownCategoryInSourcePriorities_isIgnored() {
+        val json = """
+            {
+              "app": "Baseline",
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "settings": {
+                "sourcePriorities": {
+                  "WORKOUTS": "com.fitbit.FitbitMobile",
+                  "FUTURE_UNKNOWN_CATEGORY": "com.example.app"
+                }
+              },
+              "dailyMetrics": []
+            }
+        """.trimIndent()
+        val decoded = BaselineBackupCodec.decode(json)
+        assertEquals(
+            mapOf(MetricSourceCategory.WORKOUTS to "com.fitbit.FitbitMobile"),
+            decoded.settings.sourcePriorities,
+        )
     }
 }

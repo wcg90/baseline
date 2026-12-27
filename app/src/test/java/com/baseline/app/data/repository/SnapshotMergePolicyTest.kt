@@ -50,4 +50,35 @@ class SnapshotMergePolicyTest {
         )
         assertNull(merged)
     }
+
+    @Test
+    fun truncatedRespRateRead_preservesUnseenDatesAndMergesReadDates() {
+        val unseenDateExisting = DailyMetricSnapshot(
+            dateIso = "2026-12-25",
+            respiratoryRateBpm = 14.3,
+        )
+        val mergedUnseen = SnapshotMergePolicy.mergeForSyncedWindow(
+            existing = unseenDateExisting,
+            incoming = DailyMetricSnapshot(dateIso = "2026-12-25", respiratoryRateBpm = null),
+            syncedPermissions = emptySet(), // PERM_RESP_RATE omitted because pagination truncated
+            dateIso = "2026-12-25",
+            nowEpochMs = 2000L,
+        )
+        assertNotNull(mergedUnseen)
+        assertEquals(14.3, mergedUnseen!!.respiratoryRateBpm!!, 0.001)
+
+        val readDateExisting = DailyMetricSnapshot(
+            dateIso = "2026-12-26",
+            respiratoryRateBpm = 14.0,
+        )
+        val mergedRead = SnapshotMergePolicy.mergeForSyncedWindow(
+            existing = readDateExisting,
+            incoming = DailyMetricSnapshot(dateIso = "2026-12-26", respiratoryRateBpm = 15.1),
+            syncedPermissions = emptySet(),
+            dateIso = "2026-12-26",
+            nowEpochMs = 2000L,
+        )
+        assertNotNull(mergedRead)
+        assertEquals(15.1, mergedRead!!.respiratoryRateBpm!!, 0.001)
+    }
 }

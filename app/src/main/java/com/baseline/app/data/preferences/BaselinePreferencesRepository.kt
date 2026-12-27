@@ -88,6 +88,20 @@ class BaselinePreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun replaceSourcePriorities(priorities: Map<MetricSourceCategory, String>) {
+        context.baselineDataStore.edit { prefs ->
+            for (category in MetricSourceCategory.entries) {
+                val key = priorityKey(category)
+                val pkg = priorities[category]
+                if (pkg.isNullOrBlank()) {
+                    prefs.remove(key)
+                } else {
+                    prefs[key] = pkg
+                }
+            }
+        }
+    }
+
     suspend fun mergeDiscoveredSources(found: Map<MetricSourceCategory, Set<String>>) {
         if (found.isEmpty()) return
         context.baselineDataStore.edit { prefs ->
