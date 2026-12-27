@@ -818,6 +818,19 @@ fun SettingsScreen(
             }
         }
 
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                ) {
+                    FeedbackSupportContent(showHeaderTitle = true)
+                }
+            }
+        }
+
         item { Spacer(Modifier.height(12.dp)) }
     }
 

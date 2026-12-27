@@ -3,6 +3,7 @@ package com.baseline.app
 import android.app.Application
 import com.baseline.app.data.health.HealthConnectSyncScheduler
 import com.baseline.app.di.AppContainer
+import com.baseline.app.feedback.LocalCrashReporter
 import com.baseline.app.notifications.MorningBriefNotificationHelper
 import com.baseline.app.notifications.MorningBriefScheduler
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,7 @@ class BaselineApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        LocalCrashReporter.install(this)
         container = AppContainer(this)
         MorningBriefNotificationHelper.ensureChannels(this)
         HealthConnectSyncScheduler.schedulePeriodicSync(this)
