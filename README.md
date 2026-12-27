@@ -1,5 +1,9 @@
 # Baseline
 
+[![Build & Release](https://github.com/wcg90/baseline/actions/workflows/build-apk.yml/badge.svg)](https://github.com/wcg90/baseline/actions/workflows/build-apk.yml)
+[![Latest Release](https://img.shields.io/github/v/release/wcg90/baseline?label=release)](https://github.com/wcg90/baseline/releases/latest)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 Offline-first Android health synthesis and recovery dashboard built with Kotlin, Jetpack Compose, and Material 3.
 
 ## Features
