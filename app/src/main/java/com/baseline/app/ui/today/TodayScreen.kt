@@ -63,6 +63,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -1020,15 +1021,16 @@ private fun BloodPressureCard(
         null -> MaterialTheme.colorScheme.outline
     }
 
+    val baseContainer = MaterialTheme.colorScheme.surfaceContainerLow
     ElevatedCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.elevatedCardColors(
             containerColor = if (summary?.zone != null) {
-                zoneColor.copy(alpha = 0.08f)
+                zoneColor.copy(alpha = 0.08f).compositeOver(baseContainer)
             } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+                baseContainer
             },
         ),
     ) {
@@ -1111,7 +1113,7 @@ private fun BpStatBlock(label: String, sys: Double?, dia: Double?, readings: Int
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "$label · $readings readings",
+            text = "$label · $readings ${if (readings == 1) "reading" else "readings"}",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

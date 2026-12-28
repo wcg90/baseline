@@ -1,3 +1,2 @@
-- Adds a Feedback & Support section in Settings to report bugs or request features via GitHub Issues or email.
-- Captures sanitized local crash logs (stack traces only—never personal data or exception messages) with an optional preview before sharing.
-- Adds one-tap Copy Diagnostics and GNU GPLv3 open-source licensing.
+- Fixes Blood Pressure card rendering in light mode so its tinted elevated surface no longer bleeds shadows through the card.
+- Fixes singular/plural reading count formatting on the Blood Pressure card ("1 reading").
