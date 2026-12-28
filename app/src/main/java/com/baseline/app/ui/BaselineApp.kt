@@ -272,7 +272,14 @@ fun BaselineApp(
                 }
                 composable(AppDestination.Impacts.route) {
                     val vm: ImpactsViewModel = viewModel(factory = container.viewModelFactory)
-                    ImpactsScreen(viewModel = vm)
+                    ImpactsScreen(
+                        viewModel = vm,
+                        onOpenSettings = {
+                            navController.navigate(AppDestination.Settings.route) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
                 }
                 composable(AppDestination.Settings.route) {
                     val vm: SettingsViewModel = viewModel(factory = container.viewModelFactory)

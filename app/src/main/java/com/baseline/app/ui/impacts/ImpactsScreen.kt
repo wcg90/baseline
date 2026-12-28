@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
@@ -87,8 +88,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
@@ -103,10 +102,12 @@ data class ImpactsUiState(
     val groups: List<ImpactAnalysisGroup> = emptyList(),
     val valenceLinked: Boolean = false,
     val valenceStaleDays: Long? = null,
+    val valencePermissionLost: Boolean = false,
     val moodNextDayGroup: ImpactAnalysisGroup? = null,
     val sameDayRecoveryMood: SameDayRecoveryMoodAnalysis? = null,
     val regimenLinked: Boolean = false,
     val regimenStaleDays: Long? = null,
+    val regimenPermissionLost: Boolean = false,
     val habitsAnalysis: HabitsImpactAnalysis? = null,
     val hiddenActiveHabits: List<HabitInfo> = emptyList(),
 )
@@ -116,6 +117,8 @@ private data class BridgeBundle(
     val prefsRegimenLinked: Boolean,
     val valenceExportMs: Long?,
     val regimenExportMs: Long?,
+    val valencePermissionLost: Boolean,
+    val regimenPermissionLost: Boolean,
     val sleepTargetMinutes: Int,
     val moods: List<com.baseline.app.domain.model.MoodDaySnapshot>,
     val habits: List<HabitInfo>,
@@ -142,6 +145,8 @@ class ImpactsViewModel(
             prefsRegimenLinked = prefs.isLinked(ExternalSource.REGIMEN),
             valenceExportMs = prefs.valenceLastImportedExportMs,
             regimenExportMs = prefs.regimenLastImportedExportMs,
+            valencePermissionLost = prefs.valencePermissionLost,
+            regimenPermissionLost = prefs.regimenPermissionLost,
             sleepTargetMinutes = prefs.sleepTargetMinutes,
             moods = moods,
             habits = habits,
@@ -224,11 +229,13 @@ class ImpactsViewModel(
             availableHabitOutcomes = availableOutcomes,
             groups = groups,
             valenceLinked = bridge.prefsValenceLinked,
-            valenceStaleDays = staleDaysIfOlderThan48h(bridge.valenceExportMs, nowMs),
+            valenceStaleDays = ExternalBridgeFreshness.staleDaysIfStale(bridge.valenceExportMs, nowMs),
+            valencePermissionLost = bridge.valencePermissionLost,
             moodNextDayGroup = moodNextDay,
             sameDayRecoveryMood = sameDayMood,
             regimenLinked = bridge.prefsRegimenLinked,
-            regimenStaleDays = staleDaysIfOlderThan48h(bridge.regimenExportMs, nowMs),
+            regimenStaleDays = ExternalBridgeFreshness.staleDaysIfStale(bridge.regimenExportMs, nowMs),
+            regimenPermissionLost = bridge.regimenPermissionLost,
             habitsAnalysis = habitsAnalysis,
             hiddenActiveHabits = hiddenHabits,
         )
@@ -251,17 +258,12 @@ class ImpactsViewModel(
             externalBridgeRepository.setHabitHidden(habitId, hidden)
         }
     }
-
-    private fun staleDaysIfOlderThan48h(exportMs: Long?, nowMs: Long): Long? {
-        if (exportMs == null || exportMs <= 0L) return null
-        val ageHours = Duration.between(Instant.ofEpochMilli(exportMs), Instant.ofEpochMilli(nowMs)).toHours()
-        return if (ageHours >= 48L) (ageHours / 24L).coerceAtLeast(2L) else null
-    }
 }
 
 @Composable
 fun ImpactsScreen(
     viewModel: ImpactsViewModel,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -334,6 +336,8 @@ fun ImpactsScreen(
                 SectionOverlayHeader(
                     title = "Mood (Valence)",
                     staleDays = state.valenceStaleDays,
+                    permissionLost = state.valencePermissionLost,
+                    onWarningClick = onOpenSettings,
                 )
             }
             state.moodNextDayGroup?.let { moodGroup ->
@@ -361,6 +365,8 @@ fun ImpactsScreen(
                         SectionOverlayHeader(
                             title = "Habits (Regimen)",
                             staleDays = state.regimenStaleDays,
+                            permissionLost = state.regimenPermissionLost,
+                            onWarningClick = onOpenSettings,
                             modifier = Modifier.weight(1f),
                         )
                         if (habitsAnalysis.hiddenActiveCount > 0) {
@@ -505,8 +511,15 @@ fun ImpactsScreen(
 private fun SectionOverlayHeader(
     title: String,
     staleDays: Long?,
+    permissionLost: Boolean = false,
+    onWarningClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val warningText = when {
+        permissionLost -> "File access lost · Fix"
+        staleDays != null -> "Backup is $staleDays days old · Fix"
+        else -> null
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -520,16 +533,27 @@ private fun SectionOverlayHeader(
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (staleDays != null) {
-            Surface(
-                color = RecoveryModerate.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(8.dp),
-            ) {
+        if (warningText != null) {
+            val badgeContent: @Composable () -> Unit = {
                 Text(
-                    text = "Backup is $staleDays days old",
+                    text = warningText,
                     style = MaterialTheme.typography.labelSmall,
                     color = RecoveryModerate,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+            if (onWarningClick != null) {
+                Surface(
+                    onClick = onWarningClick,
+                    color = RecoveryModerate.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(8.dp),
+                    content = badgeContent,
+                )
+            } else {
+                Surface(
+                    color = RecoveryModerate.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(8.dp),
+                    content = badgeContent,
                 )
             }
         }

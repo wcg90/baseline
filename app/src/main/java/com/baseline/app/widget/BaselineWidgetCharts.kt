@@ -50,25 +50,27 @@ fun renderSleepStagesBarBitmap(
     val segments = computeSleepStageSegments(deep, rem, light, awake)
     if (segments.isEmpty() || widthPx <= 0 || heightPx <= 0) return null
 
-    val bitmap = createBitmap(widthPx, heightPx)
-    val canvas = Canvas(bitmap)
-    val radius = heightPx / 2f
-    val clipPath = Path().apply {
-        addRoundRect(RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()), radius, radius, Path.Direction.CW)
-    }
-    canvas.clipPath(clipPath)
-
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    var cursorX = 0f
-    segments.forEachIndexed { index, segment ->
-        paint.color = segment.colorArgb
-        val endX = if (index == segments.lastIndex) {
-            widthPx.toFloat()
-        } else {
-            (cursorX + segment.fraction * widthPx).coerceAtMost(widthPx.toFloat())
+    return runCatching {
+        val bitmap = createBitmap(widthPx, heightPx)
+        val canvas = Canvas(bitmap)
+        val radius = heightPx / 2f
+        val clipPath = Path().apply {
+            addRoundRect(RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()), radius, radius, Path.Direction.CW)
         }
-        canvas.drawRect(cursorX, 0f, endX, heightPx.toFloat(), paint)
-        cursorX = endX
-    }
-    return bitmap
+        canvas.clipPath(clipPath)
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        var cursorX = 0f
+        segments.forEachIndexed { index, segment ->
+            paint.color = segment.colorArgb
+            val endX = if (index == segments.lastIndex) {
+                widthPx.toFloat()
+            } else {
+                (cursorX + segment.fraction * widthPx).coerceAtMost(widthPx.toFloat())
+            }
+            canvas.drawRect(cursorX, 0f, endX, heightPx.toFloat(), paint)
+            cursorX = endX
+        }
+        bitmap
+    }.getOrNull()
 }

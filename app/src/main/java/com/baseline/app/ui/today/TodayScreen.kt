@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.MonitorWeight
 import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -72,6 +73,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.baseline.app.data.bridge.ExternalBridgeFreshness
+import com.baseline.app.data.bridge.ExternalBridgeHealth
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.AhaBloodPressureZone
@@ -241,6 +244,15 @@ fun TodayScreen(
                             modifier = Modifier.padding(14.dp),
                         )
                     }
+                }
+            }
+
+            if (state.bridgeAlerts.isNotEmpty()) {
+                item {
+                    BridgeStalenessBanner(
+                        alerts = state.bridgeAlerts,
+                        onOpenSettings = onOpenSettings,
+                    )
                 }
             }
 
@@ -1288,4 +1300,54 @@ private fun CardChevron() {
         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
         modifier = Modifier.size(16.dp),
     )
+}
+
+@Composable
+private fun BridgeStalenessBanner(
+    alerts: List<ExternalBridgeHealth>,
+    onOpenSettings: () -> Unit,
+) {
+    val bgColor = RecoveryModerate.copy(alpha = 0.14f)
+        .compositeOver(MaterialTheme.colorScheme.surfaceContainerLow)
+    Surface(
+        onClick = onOpenSettings,
+        shape = RoundedCornerShape(16.dp),
+        color = bgColor,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                tint = RecoveryModerate,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = alerts.joinToString(" · ") { ExternalBridgeFreshness.summaryLabel(it) },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RecoveryModerate,
+                )
+                Icon(
+                    imageVector = Icons.Outlined.ChevronRight,
+                    contentDescription = "Open Settings",
+                    tint = RecoveryModerate,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
 }

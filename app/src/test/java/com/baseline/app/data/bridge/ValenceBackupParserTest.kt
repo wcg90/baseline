@@ -98,4 +98,14 @@ class ValenceBackupParserTest {
     fun parse_rejectsMissingCheckInsArray() {
         ValenceBackupParser.parse("""{"app":"Valence","exported_at_utc":"2026-12-20T15:00:00Z"}""")
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun parse_rejectsMissingExportedAtUtc() {
+        ValenceBackupParser.parse("""{"app":"Valence","check_ins":[]}""")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun parse_rejectsInvalidExportedAtUtc() {
+        ValenceBackupParser.parse("""{"app":"Valence","exported_at_utc":"not-a-timestamp","check_ins":[]}""")
+    }
 }

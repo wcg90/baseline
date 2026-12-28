@@ -97,4 +97,14 @@ class RegimenBackupParserTest {
         """.trimIndent()
         RegimenBackupParser.parse(valenceJson)
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun parse_rejectsMissingExportedAt() {
+        RegimenBackupParser.parse("""{"schemaVersion":5,"habits":[],"habitLogs":[]}""")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun parse_rejectsNonPositiveExportedAt() {
+        RegimenBackupParser.parse("""{"schemaVersion":5,"exportedAt":0,"habits":[],"habitLogs":[]}""")
+    }
 }

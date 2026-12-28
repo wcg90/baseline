@@ -2,6 +2,8 @@ package com.baseline.app.ui.today
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.baseline.app.data.bridge.ExternalBridgeFreshness
+import com.baseline.app.data.bridge.ExternalBridgeHealth
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.health.HealthConnectStatus
@@ -53,6 +55,7 @@ data class TodayUiState(
     val isRefreshing: Boolean = false,
     val lastSyncEpochMs: Long? = null,
     val lastError: String? = null,
+    val bridgeAlerts: List<ExternalBridgeHealth> = emptyList(),
 )
 
 class TodayViewModel(
@@ -154,6 +157,7 @@ class TodayViewModel(
             isRefreshing = syncState.isSyncing,
             lastSyncEpochMs = prefs.lastSyncEpochMs,
             lastError = syncState.lastError,
+            bridgeAlerts = ExternalBridgeFreshness.evaluateAlerts(prefs, System.currentTimeMillis()),
         )
     }.stateIn(
         scope = viewModelScope,

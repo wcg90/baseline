@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
+import java.io.FileNotFoundException
 import java.io.InputStreamReader
 
 sealed class BridgeImportResult {
@@ -164,6 +165,18 @@ class ExternalBridgeRepository(
             preferencesRepository.setExternalPermissionLost(source, true)
             return@withLock BridgeImportResult.Error(
                 message = "File access lost. Tap Re-link file for ${source.label}.",
+                permissionLost = true,
+            )
+        } catch (_: FileNotFoundException) {
+            preferencesRepository.setExternalPermissionLost(source, true)
+            return@withLock BridgeImportResult.Error(
+                message = "File unavailable or moved. Tap Re-link file for ${source.label}.",
+                permissionLost = true,
+            )
+        } catch (_: IllegalStateException) {
+            preferencesRepository.setExternalPermissionLost(source, true)
+            return@withLock BridgeImportResult.Error(
+                message = "File unavailable or moved. Tap Re-link file for ${source.label}.",
                 permissionLost = true,
             )
         } catch (e: Throwable) {

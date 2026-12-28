@@ -64,6 +64,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.preferences.BaselinePreferences
@@ -260,11 +261,16 @@ fun SettingsScreen(
                         }
                     }
 
+                    val nowMs = System.currentTimeMillis()
                     ExternalSourceRow(
                         source = ExternalSource.VALENCE,
                         linked = state.preferences.isLinked(ExternalSource.VALENCE),
                         displayName = state.preferences.displayNameFor(ExternalSource.VALENCE),
                         lastImportedMs = state.preferences.lastImportedFor(ExternalSource.VALENCE),
+                        staleDays = ExternalBridgeFreshness.staleDaysIfStale(
+                            state.preferences.lastImportedFor(ExternalSource.VALENCE),
+                            nowMs,
+                        ),
                         permissionLost = state.preferences.permissionLostFor(ExternalSource.VALENCE),
                         isBusy = state.bridge.busySource == ExternalSource.VALENCE,
                         errorMessage = state.bridge.errors[ExternalSource.VALENCE],
@@ -281,6 +287,10 @@ fun SettingsScreen(
                         linked = state.preferences.isLinked(ExternalSource.REGIMEN),
                         displayName = state.preferences.displayNameFor(ExternalSource.REGIMEN),
                         lastImportedMs = state.preferences.lastImportedFor(ExternalSource.REGIMEN),
+                        staleDays = ExternalBridgeFreshness.staleDaysIfStale(
+                            state.preferences.lastImportedFor(ExternalSource.REGIMEN),
+                            nowMs,
+                        ),
                         permissionLost = state.preferences.permissionLostFor(ExternalSource.REGIMEN),
                         isBusy = state.bridge.busySource == ExternalSource.REGIMEN,
                         errorMessage = state.bridge.errors[ExternalSource.REGIMEN],
@@ -942,6 +952,7 @@ private fun ExternalSourceRow(
     linked: Boolean,
     displayName: String?,
     lastImportedMs: Long?,
+    staleDays: Long?,
     permissionLost: Boolean,
     isBusy: Boolean,
     errorMessage: String?,
@@ -950,6 +961,7 @@ private fun ExternalSourceRow(
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
+    val isStale = linked && !permissionLost && staleDays != null
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -978,6 +990,13 @@ private fun ExternalSourceRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (permissionLost) RecoveryModerate else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (isStale) {
+                    Text(
+                        text = "Backup is $staleDays days old — open ${source.label} or tap Refresh Now",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RecoveryModerate,
+                    )
+                }
             }
             if (isBusy) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -985,6 +1004,12 @@ private fun ExternalSourceRow(
                 Icon(
                     imageVector = Icons.Outlined.WarningAmber,
                     contentDescription = "Re-link required",
+                    tint = RecoveryModerate,
+                )
+            } else if (isStale) {
+                Icon(
+                    imageVector = Icons.Outlined.WarningAmber,
+                    contentDescription = "Backup stale",
                     tint = RecoveryModerate,
                 )
             } else if (linked) {
