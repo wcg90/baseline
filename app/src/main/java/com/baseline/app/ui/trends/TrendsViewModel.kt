@@ -12,6 +12,7 @@ import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.HabitLogDay
 import com.baseline.app.domain.model.MoodDaySnapshot
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.scoring.AlcoholTrackingPolicy
 import com.baseline.app.domain.scoring.BpSummaryCalculator
 import com.baseline.app.domain.scoring.BpTwoWindowSummary
 import com.baseline.app.domain.scoring.BpWindowSummary
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
@@ -69,6 +71,7 @@ enum class CompareMetric(val label: String, val unitSuffix: String) {
         weightUnit: WeightUnit,
         moodsByDate: Map<String, MoodDaySnapshot>,
         habitsPctByDate: Map<String, Double>,
+        alcoholTrackingStartDate: LocalDate? = null,
     ): Double? = when (this) {
         RECOVERY -> day.recoveryScore
         STRAIN -> day.strainScore
@@ -80,7 +83,7 @@ enum class CompareMetric(val label: String, val unitSuffix: String) {
         BP_SYSTOLIC -> day.bpSystolicAvg
         STEPS -> day.steps?.toDouble()
         ACTIVE_KCAL -> day.activeCaloriesKcal
-        ALCOHOL -> day.alcoholDrinks
+        ALCOHOL -> AlcoholTrackingPolicy.effectiveAlcoholDrinks(day, alcoholTrackingStartDate)
         NUTRITION_KCAL -> day.nutritionCaloriesKcal
         PROTEIN_G -> day.nutritionProteinGrams
         CAFFEINE_MG -> day.caffeineMg
@@ -93,7 +96,10 @@ enum class CompareMetric(val label: String, val unitSuffix: String) {
 
     fun formatValue(value: Double, weightUnit: WeightUnit): String = when (this) {
         RECOVERY, BODY_FAT, HABITS_PCT -> String.format(Locale.US, "%.0f%%", value)
-        STRAIN, STEPS, ACTIVE_KCAL, NUTRITION_KCAL, PROTEIN_G, CAFFEINE_MG -> String.format(Locale.US, "%.0f", value)
+        STRAIN, STEPS -> String.format(Locale.US, "%.0f", value)
+        ACTIVE_KCAL, NUTRITION_KCAL -> String.format(Locale.US, "%.0f kcal", value)
+        PROTEIN_G -> String.format(Locale.US, "%.0f g", value)
+        CAFFEINE_MG -> String.format(Locale.US, "%.0f mg", value)
         HRV, RHR, BP_SYSTOLIC -> String.format(Locale.US, "%.0f %s", value, unitSuffix)
         SLEEP_HOURS -> String.format(Locale.US, "%.1fh", value)
         WEIGHT_EWMA -> String.format(Locale.US, "%.1f %s", value, weightUnit.label)
@@ -121,11 +127,13 @@ data class TrendsUiState(
     val strainMode: StrainChartMode = StrainChartMode.STRAIN,
     val moodsByDate: Map<String, MoodDaySnapshot> = emptyMap(),
     val habitsPctByDate: Map<String, Double> = emptyMap(),
+    val effectiveAlcoholStartDate: LocalDate? = null,
     val compareExpanded: Boolean = false,
     val comparePrimary: CompareMetric = CompareMetric.HRV,
     val compareOverlay: CompareMetric = CompareMetric.SLEEP_HOURS,
     val availableCompareMetrics: List<CompareMetric> = emptyList(),
     val compareCorrelationR: Double? = null,
+    val comparePairedCount: Int = 0,
 )
 
 private data class TrendsControls(
@@ -180,7 +188,11 @@ class TrendsViewModel(
         controls,
     ) { allDays, prefs, ext, ctrl ->
         val sorted = allDays.sortedBy { it.date }
-        val slice = sorted.takeLast(ctrl.range.days)
+        val effectiveAlcoholStartDate = AlcoholTrackingPolicy.resolveStartDate(
+            allDays = sorted,
+            configuredStartDateIso = prefs.alcoholTrackingStartDateIso,
+        )
+        val slice = buildCalendarWindow(sorted, ctrl.range.days)
         val bpSummary = BpSummaryCalculator.summarize(sorted)
         val moodsByDate = if (ext.valenceLinked) ext.moods.associateBy { it.dateIso } else emptyMap()
         val habitsByDate = if (ext.regimenLinked) {
@@ -204,7 +216,9 @@ class TrendsViewModel(
         }
 
         val availableMetrics = CompareMetric.entries.filter { metric ->
-            slice.any { metric.extract(it, prefs.weightUnit, moodsByDate, habitsByDate) != null }
+            slice.any {
+                metric.extract(it, prefs.weightUnit, moodsByDate, habitsByDate, effectiveAlcoholStartDate) != null
+            }
         }
         val effectivePrimary = if (ctrl.comparePrimary in availableMetrics) {
             ctrl.comparePrimary
@@ -219,8 +233,8 @@ class TrendsViewModel(
         val pairedXs = ArrayList<Double>()
         val pairedYs = ArrayList<Double>()
         for (d in slice) {
-            val x = effectivePrimary.extract(d, prefs.weightUnit, moodsByDate, habitsByDate)
-            val y = effectiveOverlay.extract(d, prefs.weightUnit, moodsByDate, habitsByDate)
+            val x = effectivePrimary.extract(d, prefs.weightUnit, moodsByDate, habitsByDate, effectiveAlcoholStartDate)
+            val y = effectiveOverlay.extract(d, prefs.weightUnit, moodsByDate, habitsByDate, effectiveAlcoholStartDate)
             if (x != null && y != null) {
                 pairedXs.add(x)
                 pairedYs.add(y)
@@ -246,11 +260,13 @@ class TrendsViewModel(
             strainMode = ctrl.strainMode,
             moodsByDate = moodsByDate,
             habitsPctByDate = habitsByDate,
+            effectiveAlcoholStartDate = effectiveAlcoholStartDate,
             compareExpanded = ctrl.compareExpanded,
             comparePrimary = effectivePrimary,
             compareOverlay = effectiveOverlay,
             availableCompareMetrics = availableMetrics,
             compareCorrelationR = corr,
+            comparePairedCount = pairedXs.size,
         )
     }.stateIn(
         scope = viewModelScope,

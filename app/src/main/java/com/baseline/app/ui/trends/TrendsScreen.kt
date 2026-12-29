@@ -76,6 +76,7 @@ import com.baseline.app.ui.theme.RecoveryOptimal
 import com.baseline.app.ui.theme.SleepIndigo
 import com.baseline.app.ui.theme.StrainBlue
 import com.baseline.app.ui.theme.WeightTeal
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
@@ -201,11 +202,13 @@ fun TrendsScreen(
                     weightUnit = state.weightUnit,
                     moodsByDate = state.moodsByDate,
                     habitsPctByDate = state.habitsPctByDate,
+                    effectiveAlcoholStartDate = state.effectiveAlcoholStartDate,
                     expanded = state.compareExpanded,
                     primary = state.comparePrimary,
                     overlay = state.compareOverlay,
                     availableMetrics = state.availableCompareMetrics,
                     correlationR = state.compareCorrelationR,
+                    comparePairedCount = state.comparePairedCount,
                     onToggleExpanded = viewModel::toggleCompareExpanded,
                     onSelectPrimary = viewModel::setComparePrimary,
                     onSelectOverlay = viewModel::setCompareOverlay,
@@ -272,9 +275,16 @@ private fun WeightTrendChartCard(
                     val d = days[idx]
                     val parts = buildList {
                         add(d.date.format(axisDateFmt))
-                        ewmaVals[idx]?.let { add(String.format(Locale.US, "EWMA %.1f %s", it, weightUnit.label)) }
-                        rawVals[idx]?.let { add(String.format(Locale.US, "Raw %.1f", it)) }
-                        if (showBodyFat) bodyFat[idx]?.let { add(String.format(Locale.US, "BF %.1f%%", it)) }
+                        val hasWeight = ewmaVals[idx] != null || rawVals[idx] != null
+                        if (!hasWeight) {
+                            add("No data")
+                        } else {
+                            ewmaVals[idx]?.let { add(String.format(Locale.US, "EWMA %.1f %s", it, weightUnit.label)) }
+                            rawVals[idx]?.let { add(String.format(Locale.US, "Raw %.1f", it)) }
+                        }
+                        if (showBodyFat) {
+                            add(bodyFat[idx]?.let { String.format(Locale.US, "BF %.1f%%", it) } ?: "BF —")
+                        }
                     }
                     parts.joinToString(" · ")
                 },
@@ -295,34 +305,26 @@ private fun WeightTrendChartCard(
                     formatLabel = { String.format(Locale.US, "%.1f", it) },
                 )
 
-                val ewmaPath = Path()
-                var started = false
                 days.indices.forEach { idx ->
                     val x = bounds.xForIndex(idx, days.size)
                     rawVals[idx]?.let { w ->
                         val r = if (idx == activeIdx) 4.5.dp.toPx() else 2.8.dp.toPx()
                         drawCircle(color = dotColor, radius = r, center = Offset(x, bounds.yForValue(w, minW, maxW)))
                     }
-                    ewmaVals[idx]?.let { ew ->
-                        val y = bounds.yForValue(ew, minW, maxW)
-                        if (!started) {
-                            ewmaPath.moveTo(x, y)
-                            started = true
-                        } else {
-                            ewmaPath.lineTo(x, y)
-                        }
-                        if (idx == activeIdx) {
-                            drawCircle(color = WeightTeal, radius = 5.dp.toPx(), center = Offset(x, y))
-                        }
-                    }
                 }
-                if (started) {
-                    drawPath(ewmaPath, WeightTeal, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round))
-                }
+                drawBoundSeriesPath(
+                    values = ewmaVals,
+                    bounds = bounds,
+                    minVal = minW,
+                    maxVal = maxW,
+                    color = WeightTeal,
+                    strokeWidthPx = 2.6.dp.toPx(),
+                    highlightIdx = activeIdx,
+                )
 
                 if (showBodyFat) {
                     val bfVals = bodyFat.filterNotNull()
-                    if (bfVals.size >= 2) {
+                    if (bfVals.isNotEmpty()) {
                         val minBf = bfVals.minOrNull()!! - 0.5
                         val maxBf = bfVals.maxOrNull()!! + 0.5
                         drawBoundSeriesPath(
@@ -333,6 +335,7 @@ private fun WeightTrendChartCard(
                             color = BodyFatAmber,
                             strokeWidthPx = 2.dp.toPx(),
                             dashed = true,
+                            highlightIdx = activeIdx,
                         )
                     }
                 }
@@ -406,9 +409,15 @@ private fun RecoveryHrvRhrChartCard(
                     val d = days[idx]
                     buildList {
                         add(d.date.format(axisDateFmt))
-                        d.recoveryScore?.let { add("Rec ${it.roundToInt()}%") }
-                        d.hrvRmssdMs?.let { add("HRV ${it.roundToInt()} ms") }
-                        d.restingHrBpm?.let { add("RHR ${it.roundToInt()} bpm") }
+                        if (showRecovery) {
+                            add(d.recoveryScore?.let { "Rec ${it.roundToInt()}%" } ?: "Rec —")
+                        }
+                        if (showHrv) {
+                            add(d.hrvRmssdMs?.let { "HRV ${it.roundToInt()} ms" } ?: "HRV —")
+                        }
+                        if (showRhr) {
+                            add(d.restingHrBpm?.let { "RHR ${it.roundToInt()} bpm" } ?: "RHR —")
+                        }
                     }.joinToString(" · ")
                 },
             ) { bounds, measurer, activeIdx ->
@@ -453,7 +462,7 @@ private fun RecoveryHrvRhrChartCard(
                         highlightIdx = activeIdx,
                     )
                 }
-                if (showHrv && hrvVals.size >= 2) {
+                if (showHrv && hrvVals.isNotEmpty()) {
                     drawBoundSeriesPath(
                         values = days.map { it.hrvRmssdMs },
                         bounds = bounds,
@@ -464,7 +473,7 @@ private fun RecoveryHrvRhrChartCard(
                         highlightIdx = activeIdx,
                     )
                 }
-                if (showRhr && rhrVals.size >= 2) {
+                if (showRhr && rhrVals.isNotEmpty()) {
                     drawBoundSeriesPath(
                         values = days.map { it.restingHrBpm },
                         bounds = bounds,
@@ -494,6 +503,7 @@ private fun SleepTrendChartCard(
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    val missingColor = MaterialTheme.colorScheme.outlineVariant
     var selectedIdx by remember(days.size) { mutableStateOf<Int?>(null) }
 
     val targetHrs = sleepTargetMinutes / 60.0
@@ -501,6 +511,8 @@ private fun SleepTrendChartCard(
         targetHrs + 1.5,
         days.mapNotNull { it.sleepMinutes?.let { m -> m / 60.0 } }.maxOrNull() ?: 8.0,
     ).coerceAtLeast(4.0)
+    val trackedSleepDays = days.count { (it.sleepMinutes ?: 0) > 0 }
+    val hasMissingSleep = trackedSleepDays < days.size
     val avgMins = days.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 } }.takeIf { it.isNotEmpty() }?.average()
     val hasStages = days.any {
         (it.sleepDeepMinutes ?: 0) + (it.sleepRemMinutes ?: 0) + (it.sleepLightMinutes ?: 0) > 0
@@ -518,7 +530,10 @@ private fun SleepTrendChartCard(
                 Text("Sleep Duration & Stages", style = MaterialTheme.typography.titleMedium)
                 Text(
                     text = buildList {
-                        avgMins?.let { add("Avg ${UnitConverter.formatDurationMinutes(it.roundToInt())}") }
+                        avgMins?.let {
+                            val countNote = if (hasMissingSleep) " ($trackedSleepDays/${days.size}d)" else ""
+                            add("Avg ${UnitConverter.formatDurationMinutes(it.roundToInt())}$countNote")
+                        }
                         add("Target ${UnitConverter.formatDurationMinutes(sleepTargetMinutes)}")
                     }.joinToString(" · "),
                     style = MaterialTheme.typography.labelSmall,
@@ -534,13 +549,18 @@ private fun SleepTrendChartCard(
                 onSelectIndex = { selectedIdx = it },
                 readoutText = { idx ->
                     val d = days[idx]
-                    buildList {
-                        add(d.date.format(axisDateFmt))
-                        d.sleepMinutes?.let { add(UnitConverter.formatDurationMinutes(it)) }
-                        if ((d.sleepDeepMinutes ?: 0) > 0) add("D ${d.sleepDeepMinutes}m")
-                        if ((d.sleepRemMinutes ?: 0) > 0) add("R ${d.sleepRemMinutes}m")
-                        d.sleepEfficiencyPct?.let { add("Eff ${it.roundToInt()}%") }
-                    }.joinToString(" · ")
+                    val sleepMins = d.sleepMinutes?.takeIf { it > 0 }
+                    if (sleepMins == null) {
+                        "${d.date.format(axisDateFmt)} · No data"
+                    } else {
+                        buildList {
+                            add(d.date.format(axisDateFmt))
+                            add(UnitConverter.formatDurationMinutes(sleepMins))
+                            if ((d.sleepDeepMinutes ?: 0) > 0) add("D ${d.sleepDeepMinutes}m")
+                            if ((d.sleepRemMinutes ?: 0) > 0) add("R ${d.sleepRemMinutes}m")
+                            d.sleepEfficiencyPct?.let { add("Eff ${it.roundToInt()}%") }
+                        }.joinToString(" · ")
+                    }
                 },
             ) { bounds, measurer, activeIdx ->
                 drawHorizontalGridAndYAxis(
@@ -565,7 +585,8 @@ private fun SleepTrendChartCard(
 
                 val barWidth = (bounds.width / days.size.coerceAtLeast(1) * 0.62f).coerceIn(2f, 18f)
                 days.forEachIndexed { idx, d ->
-                    val x = bounds.xForIndex(idx, days.size) - barWidth / 2f
+                    val centerX = bounds.xForIndex(idx, days.size)
+                    val x = centerX - barWidth / 2f
                     val deep = (d.sleepDeepMinutes ?: 0) / 60.0
                     val rem = (d.sleepRemMinutes ?: 0) / 60.0
                     val light = (d.sleepLightMinutes ?: 0) / 60.0
@@ -599,6 +620,12 @@ private fun SleepTrendChartCard(
                                 size = Size(barWidth, (bounds.bottom - topY).coerceAtLeast(0f)),
                                 cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
                             )
+                        } else {
+                            drawCircle(
+                                color = missingColor,
+                                radius = (if (activeIdx == idx) 3f else 1.8f).dp.toPx(),
+                                center = Offset(centerX, bounds.bottom),
+                            )
                         }
                     }
                 }
@@ -613,6 +640,9 @@ private fun SleepTrendChartCard(
                 } else {
                     LegendDot("Sleep", SleepIndigo)
                 }
+                if (hasMissingSleep) {
+                    LegendDot("No data", missingColor)
+                }
             }
         }
     }
@@ -626,6 +656,7 @@ private fun StrainActivityChartCard(
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    val missingColor = MaterialTheme.colorScheme.outlineVariant
     var selectedIdx by remember(days.size, mode) { mutableStateOf<Int?>(null) }
 
     val values = days.map { d ->
@@ -636,6 +667,7 @@ private fun StrainActivityChartCard(
         }
     }
     val nonNull = values.filterNotNull()
+    val hasMissing = nonNull.size < days.size
     val maxVal = when (mode) {
         StrainChartMode.STRAIN -> 100.0
         StrainChartMode.STEPS -> maxOf(10_000.0, (nonNull.maxOrNull() ?: 10_000.0) * 1.1)
@@ -652,11 +684,12 @@ private fun StrainActivityChartCard(
         ) {
             Column {
                 Text("Strain & Activity", style = MaterialTheme.typography.titleMedium)
+                val countNote = if (hasMissing) " (${nonNull.size}/${days.size}d)" else ""
                 val avgText = nonNull.takeIf { it.isNotEmpty() }?.average()?.let { avg ->
                     when (mode) {
-                        StrainChartMode.STRAIN -> "Avg ${avg.roundToInt()}"
-                        StrainChartMode.STEPS -> "Avg ${UnitConverter.formatNumber(avg.toLong())} steps"
-                        StrainChartMode.CALORIES -> "Avg ${avg.roundToInt()} kcal"
+                        StrainChartMode.STRAIN -> "Avg ${avg.roundToInt()}$countNote"
+                        StrainChartMode.STEPS -> "Avg ${UnitConverter.formatNumber(avg.toLong())} steps$countNote"
+                        StrainChartMode.CALORIES -> "Avg ${avg.roundToInt()} kcal$countNote"
                     }
                 } ?: "No data in window"
                 Text(
@@ -686,7 +719,7 @@ private fun StrainActivityChartCard(
                     val d = days[idx]
                     val v = values[idx]
                     val vText = when {
-                        v == null -> "—"
+                        v == null -> "No data"
                         mode == StrainChartMode.STRAIN -> "Strain ${v.roundToInt()}"
                         mode == StrainChartMode.STEPS -> "${UnitConverter.formatNumber(v.toLong())} steps"
                         else -> "${v.roundToInt()} kcal"
@@ -712,21 +745,47 @@ private fun StrainActivityChartCard(
                 )
 
                 val barWidth = (bounds.width / days.size.coerceAtLeast(1) * 0.6f).coerceIn(2f, 18f)
+                val minBarPx = 2.5.dp.toPx()
                 days.indices.forEach { idx ->
-                    val v = values[idx] ?: return@forEach
-                    val x = bounds.xForIndex(idx, days.size) - barWidth / 2f
-                    val topY = bounds.yForValue(v, 0.0, maxVal)
+                    val centerX = bounds.xForIndex(idx, days.size)
+                    val v = values[idx]
+                    if (v == null) {
+                        drawCircle(
+                            color = missingColor,
+                            radius = (if (activeIdx == idx) 3f else 1.8f).dp.toPx(),
+                            center = Offset(centerX, bounds.bottom),
+                        )
+                        return@forEach
+                    }
+                    val x = centerX - barWidth / 2f
                     val alpha = if (activeIdx == null || activeIdx == idx) 0.9f else 0.4f
-                    drawRoundRect(
-                        color = StrainBlue.copy(alpha = alpha),
-                        topLeft = Offset(x, topY),
-                        size = Size(barWidth, (bounds.bottom - topY).coerceAtLeast(0f)),
-                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    )
+                    if (v <= 0.0) {
+                        drawRoundRect(
+                            color = StrainBlue.copy(alpha = alpha),
+                            topLeft = Offset(x, bounds.bottom - minBarPx),
+                            size = Size(barWidth, minBarPx),
+                            cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+                        )
+                    } else {
+                        val topY = bounds.yForValue(v, 0.0, maxVal)
+                        val hPx = (bounds.bottom - topY).coerceAtLeast(minBarPx)
+                        drawRoundRect(
+                            color = StrainBlue.copy(alpha = alpha),
+                            topLeft = Offset(x, bounds.bottom - hPx),
+                            size = Size(barWidth, hPx),
+                            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                        )
+                    }
                 }
             }
 
             AxisLabelsRow(days)
+            if (hasMissing) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    LegendDot(mode.label, StrainBlue)
+                    LegendDot("No data", missingColor)
+                }
+            }
         }
     }
 }
@@ -791,21 +850,21 @@ private fun BloodPressureChartCard(
                 onSelectIndex = { selectedIdx = it },
                 readoutText = { idx ->
                     val d = days[idx]
-                    val avg = if (d.bpSystolicAvg != null && d.bpDiastolicAvg != null) {
-                        "${d.bpSystolicAvg.roundToInt()}/${d.bpDiastolicAvg.roundToInt()}"
+                    if (d.bpSystolicAvg == null || d.bpDiastolicAvg == null) {
+                        "${d.date.format(axisDateFmt)} · No data"
                     } else {
-                        "—"
+                        val avg = "${d.bpSystolicAvg.roundToInt()}/${d.bpDiastolicAvg.roundToInt()}"
+                        buildList {
+                            add(d.date.format(axisDateFmt))
+                            add("Avg $avg")
+                            if (d.bpAmSystolicAvg != null && d.bpAmDiastolicAvg != null) {
+                                add("AM ${d.bpAmSystolicAvg.roundToInt()}/${d.bpAmDiastolicAvg.roundToInt()}")
+                            }
+                            if (d.bpPmSystolicAvg != null && d.bpPmDiastolicAvg != null) {
+                                add("PM ${d.bpPmSystolicAvg.roundToInt()}/${d.bpPmDiastolicAvg.roundToInt()}")
+                            }
+                        }.joinToString(" · ")
                     }
-                    buildList {
-                        add(d.date.format(axisDateFmt))
-                        add("Avg $avg")
-                        if (d.bpAmSystolicAvg != null && d.bpAmDiastolicAvg != null) {
-                            add("AM ${d.bpAmSystolicAvg.roundToInt()}/${d.bpAmDiastolicAvg.roundToInt()}")
-                        }
-                        if (d.bpPmSystolicAvg != null && d.bpPmDiastolicAvg != null) {
-                            add("PM ${d.bpPmSystolicAvg.roundToInt()}/${d.bpPmDiastolicAvg.roundToInt()}")
-                        }
-                    }.joinToString(" · ")
                 },
             ) { bounds, measurer, activeIdx ->
                 val allValues = days.flatMap {
@@ -930,11 +989,13 @@ private fun CompareAnyTwoChartCard(
     weightUnit: WeightUnit,
     moodsByDate: Map<String, MoodDaySnapshot>,
     habitsPctByDate: Map<String, Double>,
+    effectiveAlcoholStartDate: LocalDate?,
     expanded: Boolean,
     primary: CompareMetric,
     overlay: CompareMetric,
     availableMetrics: List<CompareMetric>,
     correlationR: Double?,
+    comparePairedCount: Int,
     onToggleExpanded: () -> Unit,
     onSelectPrimary: (CompareMetric) -> Unit,
     onSelectOverlay: (CompareMetric) -> Unit,
@@ -960,7 +1021,14 @@ private fun CompareAnyTwoChartCard(
                     Text("Compare Any 2 Metrics", style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = if (correlationR != null) {
-                            String.format(Locale.US, "%s vs. %s · r = %+.2f", primary.label, overlay.label, correlationR)
+                            String.format(
+                                Locale.US,
+                                "%s vs. %s · r = %+.2f (n=%d)",
+                                primary.label,
+                                overlay.label,
+                                correlationR,
+                                comparePairedCount,
+                            )
                         } else {
                             "Dual-axis overlay with Pearson correlation"
                         },
@@ -1005,7 +1073,7 @@ private fun CompareAnyTwoChartCard(
                                 color = badgeColor.copy(alpha = 0.14f),
                             ) {
                                 Text(
-                                    text = String.format(Locale.US, "r = %+.2f", r),
+                                    text = String.format(Locale.US, "r = %+.2f (n=%d)", r, comparePairedCount),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = badgeColor,
@@ -1015,12 +1083,16 @@ private fun CompareAnyTwoChartCard(
                         }
                     }
 
-                    val valsA = days.map { primary.extract(it, weightUnit, moodsByDate, habitsPctByDate) }
-                    val valsB = days.map { overlay.extract(it, weightUnit, moodsByDate, habitsPctByDate) }
+                    val valsA = days.map {
+                        primary.extract(it, weightUnit, moodsByDate, habitsPctByDate, effectiveAlcoholStartDate)
+                    }
+                    val valsB = days.map {
+                        overlay.extract(it, weightUnit, moodsByDate, habitsPctByDate, effectiveAlcoholStartDate)
+                    }
                     val nonNullA = valsA.filterNotNull()
                     val nonNullB = valsB.filterNotNull()
 
-                    if (nonNullA.size < 2 && nonNullB.size < 2) {
+                    if (nonNullA.isEmpty() && nonNullB.isEmpty()) {
                         Text(
                             text = "Not enough paired data in this window to compare these metrics.",
                             style = MaterialTheme.typography.bodySmall,
@@ -1035,19 +1107,15 @@ private fun CompareAnyTwoChartCard(
                             selectedIndex = selectedIdx,
                             onSelectIndex = { selectedIdx = it },
                             readoutText = { idx ->
-                                buildList {
-                                    add(days[idx].date.format(axisDateFmt))
-                                    valsA[idx]?.let { add("${primary.label}: ${primary.formatValue(it, weightUnit)}") }
-                                    valsB[idx]?.let { add("${overlay.label}: ${overlay.formatValue(it, weightUnit)}") }
-                                }.joinToString(" · ")
+                                val textA = valsA[idx]?.let { primary.formatValue(it, weightUnit) } ?: "No data"
+                                val textB = valsB[idx]?.let { overlay.formatValue(it, weightUnit) } ?: "No data"
+                                "${days[idx].date.format(axisDateFmt)} · ${primary.label}: $textA · ${overlay.label}: $textB"
                             },
                         ) { bounds, measurer, activeIdx ->
                             if (nonNullA.isNotEmpty()) {
-                                val minA = nonNullA.minOrNull()!!
-                                val maxA = nonNullA.maxOrNull()!!
-                                val padA = ((maxA - minA) * 0.1).coerceAtLeast(0.5)
+                                val (minA, maxA) = computeCompareAxisBounds(nonNullA, allowNegative = false)
                                 drawHorizontalGridAndYAxis(
-                                    bounds, measurer, minA - padA, maxA + padA, 4,
+                                    bounds, measurer, minA, maxA, 4,
                                     gridColor, StrainBlue,
                                     formatLabel = { String.format(Locale.US, if (maxA >= 100) "%.0f" else "%.1f", it) },
                                     rightSide = false,
@@ -1055,19 +1123,17 @@ private fun CompareAnyTwoChartCard(
                                 drawBoundSeriesPath(
                                     values = valsA,
                                     bounds = bounds,
-                                    minVal = minA - padA,
-                                    maxVal = maxA + padA,
+                                    minVal = minA,
+                                    maxVal = maxA,
                                     color = StrainBlue,
                                     strokeWidthPx = 2.4.dp.toPx(),
                                     highlightIdx = activeIdx,
                                 )
                             }
                             if (nonNullB.isNotEmpty()) {
-                                val minB = nonNullB.minOrNull()!!
-                                val maxB = nonNullB.maxOrNull()!!
-                                val padB = ((maxB - minB) * 0.1).coerceAtLeast(0.5)
+                                val (minB, maxB) = computeCompareAxisBounds(nonNullB, allowNegative = false)
                                 drawHorizontalGridAndYAxis(
-                                    bounds, measurer, minB - padB, maxB + padB, 4,
+                                    bounds, measurer, minB, maxB, 4,
                                     gridColor, BodyFatAmber,
                                     formatLabel = { String.format(Locale.US, if (maxB >= 100) "%.0f" else "%.1f", it) },
                                     rightSide = true,
@@ -1075,8 +1141,8 @@ private fun CompareAnyTwoChartCard(
                                 drawBoundSeriesPath(
                                     values = valsB,
                                     bounds = bounds,
-                                    minVal = minB - padB,
-                                    maxVal = maxB + padB,
+                                    minVal = minB,
+                                    maxVal = maxB,
                                     color = BodyFatAmber,
                                     strokeWidthPx = 2.2.dp.toPx(),
                                     dashed = true,
@@ -1086,8 +1152,18 @@ private fun CompareAnyTwoChartCard(
                         }
                         AxisLabelsRow(days)
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            LegendDot(primary.label, StrainBlue)
-                            LegendDot(overlay.label, BodyFatAmber)
+                            val labelA = if (nonNullA.size < days.size) {
+                                "${primary.label} (${nonNullA.size}/${days.size}d)"
+                            } else {
+                                primary.label
+                            }
+                            val labelB = if (nonNullB.size < days.size) {
+                                "${overlay.label} (${nonNullB.size}/${days.size}d)"
+                            } else {
+                                overlay.label
+                            }
+                            LegendDot(labelA, StrainBlue)
+                            LegendDot(labelB, BodyFatAmber)
                         }
                     }
                 }
@@ -1143,33 +1219,49 @@ private fun DrawScope.drawBoundSeriesPath(
     dashed: Boolean = false,
     highlightIdx: Int? = null,
 ) {
-    val path = Path()
-    var started = false
-    values.forEachIndexed { idx, v ->
-        if (v != null) {
-            val x = bounds.xForIndex(idx, values.size)
-            val y = bounds.yForValue(v, minVal, maxVal)
-            if (!started) {
-                path.moveTo(x, y)
-                started = true
-            } else {
-                path.lineTo(x, y)
+    val runs = splitNonNullRuns(values)
+    if (runs.isEmpty()) return
+    val nonNullCount = runs.sumOf { it.size }
+    val isSparse = runs.size > 1 || nonNullCount < values.size
+    val showSparseDots = isSparse && values.size <= 90
+    val isolatedRadius = (strokeWidthPx * 1.45f).coerceAtLeast(3.2.dp.toPx())
+    val sparseDotRadius = 2.4.dp.toPx()
+    val highlightRadius = 4.5.dp.toPx()
+    val stroke = Stroke(
+        width = strokeWidthPx,
+        cap = StrokeCap.Round,
+        pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 8f)) else null,
+    )
+
+    for (run in runs) {
+        if (run.size >= 2) {
+            val path = Path()
+            run.forEachIndexed { runIdx, point ->
+                val x = bounds.xForIndex(point.index, values.size)
+                val y = bounds.yForValue(point.value, minVal, maxVal)
+                if (runIdx == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            if (idx == highlightIdx) {
-                drawCircle(color = color, radius = 4.5.dp.toPx(), center = Offset(x, y))
+            drawPath(path = path, color = color, style = stroke)
+            if (showSparseDots) {
+                for (point in run) {
+                    val x = bounds.xForIndex(point.index, values.size)
+                    val y = bounds.yForValue(point.value, minVal, maxVal)
+                    drawCircle(color = color, radius = sparseDotRadius, center = Offset(x, y))
+                }
+            }
+        } else {
+            val point = run.first()
+            val x = bounds.xForIndex(point.index, values.size)
+            val y = bounds.yForValue(point.value, minVal, maxVal)
+            drawCircle(color = color, radius = isolatedRadius, center = Offset(x, y))
+        }
+        if (highlightIdx != null) {
+            run.firstOrNull { it.index == highlightIdx }?.let { point ->
+                val x = bounds.xForIndex(point.index, values.size)
+                val y = bounds.yForValue(point.value, minVal, maxVal)
+                drawCircle(color = color, radius = highlightRadius, center = Offset(x, y))
             }
         }
-    }
-    if (started) {
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(
-                width = strokeWidthPx,
-                cap = StrokeCap.Round,
-                pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 8f)) else null,
-            ),
-        )
     }
 }
 

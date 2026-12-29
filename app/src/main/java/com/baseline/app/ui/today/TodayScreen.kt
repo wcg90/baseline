@@ -1273,7 +1273,7 @@ private fun NutritionCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                today?.caffeineMg?.takeIf { it > 0.0 }?.let { mg ->
+                today?.caffeineMg?.let { mg ->
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
                             text = "${mg.roundToInt()} mg",

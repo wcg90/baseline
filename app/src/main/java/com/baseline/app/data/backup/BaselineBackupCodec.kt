@@ -15,6 +15,7 @@ data class ParsedBackupSettings(
     val weightUnit: WeightUnit? = null,
     val backfillDays: Int? = null,
     val sourcePriorities: Map<MetricSourceCategory, String>? = null,
+    val alcoholTrackingStartDateIso: String? = null,
 )
 
 data class ParsedBaselineBackup(
@@ -59,6 +60,10 @@ object BaselineBackupCodec {
                             }
                         }
                     put("sourcePriorities", prioritiesObj)
+                    prefs.alcoholTrackingStartDateIso
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { put("alcoholTrackingStartDateIso", it) }
                 },
             )
             val arr = JSONArray()
@@ -123,6 +128,12 @@ object BaselineBackupCodec {
                 ?.let { raw -> runCatching { WeightUnit.valueOf(raw) }.getOrNull() },
             backfillDays = settingsObj.optNullableInt("backfillDays"),
             sourcePriorities = parsedPriorities,
+            alcoholTrackingStartDateIso = settingsObj
+                ?.takeIf { it.has("alcoholTrackingStartDateIso") && !it.isNull("alcoholTrackingStartDateIso") }
+                ?.optString("alcoholTrackingStartDateIso", "")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { raw -> runCatching { LocalDate.parse(raw).toString() }.getOrNull() },
         )
 
         val arr = root.optJSONArray("dailyMetrics")

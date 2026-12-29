@@ -621,29 +621,25 @@ class HealthConnectManager(private val context: Context) {
                     dateOf = { LogicalClock.logicalDate(it.startTime, zoneId, cutoffHour) },
                 ).forEach { (date, list) ->
                     val acc = accumulators[date] ?: return@forEach
-                    val energySum = list.mapNotNull { it.energy?.inKilocalories }.sum()
-                    if (energySum > 0.0) {
-                        acc.nutritionCaloriesKcal = energySum
-                    }
-                    val proteinSum = list.mapNotNull { it.protein?.inGrams }.sum()
-                    if (proteinSum > 0.0) {
-                        acc.nutritionProteinGrams = proteinSum
-                    }
-                    val carbsSum = list.mapNotNull { it.totalCarbohydrate?.inGrams }.sum()
-                    if (carbsSum > 0.0) {
-                        acc.nutritionCarbsGrams = carbsSum
-                    }
-                    val fatSum = list.mapNotNull { it.totalFat?.inGrams }.sum()
-                    if (fatSum > 0.0) {
-                        acc.nutritionFatGrams = fatSum
-                    }
-                    val caffeineSum = list.mapNotNull { it.caffeine?.inMilligrams }.sum()
-                    if (caffeineSum > 0.0) {
-                        acc.caffeineMg = caffeineSum
-                    }
-                    val alcoholEntries = list.count { isAlcoholNutritionEntry(it.name) }
-                    if (alcoholEntries > 0) {
-                        acc.alcoholDrinks = alcoholEntries.toDouble()
+                    val agg = NutritionAggregationHelper.aggregateDay(
+                        list.map {
+                            NutritionRecordFields(
+                                energyKcal = it.energy?.inKilocalories,
+                                proteinGrams = it.protein?.inGrams,
+                                carbsGrams = it.totalCarbohydrate?.inGrams,
+                                fatGrams = it.totalFat?.inGrams,
+                                caffeineMg = it.caffeine?.inMilligrams,
+                                name = it.name,
+                            )
+                        },
+                    )
+                    acc.nutritionCaloriesKcal = agg.caloriesKcal
+                    acc.nutritionProteinGrams = agg.proteinGrams
+                    acc.nutritionCarbsGrams = agg.carbsGrams
+                    acc.nutritionFatGrams = agg.fatGrams
+                    acc.caffeineMg = agg.caffeineMg
+                    if (agg.alcoholFallbackDrinks != null) {
+                        acc.alcoholDrinks = agg.alcoholFallbackDrinks
                     }
                 }
             }
@@ -751,12 +747,6 @@ class HealthConnectManager(private val context: Context) {
         val discoveredPackages: Set<String>,
         val completed: Boolean,
     )
-
-    private fun isAlcoholNutritionEntry(name: String?): Boolean {
-        if (name.isNullOrBlank()) return false
-        val lower = name.lowercase()
-        return ALCOHOL_KEYWORDS.any { it in lower }
-    }
 
     private suspend inline fun <reified T : Record> forEachRecordPage(
         client: HealthConnectClient,
@@ -984,12 +974,6 @@ class HealthConnectManager(private val context: Context) {
         private const val PAGE_SIZE = 1000
         private const val MAX_PAGES = 1000
         private const val STEPS_DISCOVERY_MAX_PAGES = 20
-
-        private val ALCOHOL_KEYWORDS = listOf(
-            "beer", "wine", "vodka", "whiskey", "bourbon", "scotch", "tequila",
-            "gin", "rum", "cocktail", "margarita", "martini", "cider", "seltzer",
-            "alcohol", "ipa", "lager", "ale", "champagne", "prosecco",
-        )
 
         val PERM_HRV: String = HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class)
         val PERM_RESTING_HR: String = HealthPermission.getReadPermission(RestingHeartRateRecord::class)

@@ -110,6 +110,9 @@ class BaselineBackupRepository(
             parsed.settings.weightUnit?.let { preferencesRepository.setWeightUnit(it) }
             parsed.settings.backfillDays?.let { preferencesRepository.setBackfillDays(it) }
             parsed.settings.sourcePriorities?.let { preferencesRepository.replaceSourcePriorities(it) }
+            parsed.settings.alcoholTrackingStartDateIso?.let {
+                preferencesRepository.setAlcoholTrackingStartDate(it)
+            }
             baselineRepository.restoreSnapshots(parsed.days)
             BackupResult.Success(parsed.days.size, parsed.exportedAtMs)
         } catch (e: IllegalArgumentException) {

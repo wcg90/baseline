@@ -404,4 +404,117 @@ class ImpactsCalculatorTest {
         assertEquals(16, sameUnf.pairedDaysCount)
         assertEquals(11, sameSob.pairedDaysCount)
     }
+
+    @Test
+    fun alcohol_excludesPreTrackingNullDaysAndRespectsConfiguredStartDate() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = (0..6).map { i ->
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                alcoholDrinks = if (i == 4) 2.0 else null,
+                steps = 5_000L,
+                recoveryScore = 70.0,
+            )
+        }
+        // Auto start = day 4 -> days 0..3 stay null; day 4 (2.0) and day 5 (inferred 0.0) pair with D+1.
+        val autoAlc = ImpactsCalculator.analyze(days, zone).first { it.category == ImpactCategory.ALCOHOL }
+        assertEquals(1, autoAlc.buckets.first { it.id == "alc_0" }.sampleCount)
+        assertEquals(1, autoAlc.buckets.first { it.id == "alc_1_2" }.sampleCount)
+        assertEquals(2, autoAlc.pairedDaysCount)
+
+        // Configured start = day 2 -> days 2, 3, 5 count as 0 drinks; day 4 counts as 1-2 drinks.
+        val configuredAlc = ImpactsCalculator.analyze(
+            days = days,
+            zoneId = zone,
+            alcoholTrackingStartDate = base.plusDays(2),
+        ).first { it.category == ImpactCategory.ALCOHOL }
+        assertEquals(3, configuredAlc.buckets.first { it.id == "alc_0" }.sampleCount)
+        assertEquals(1, configuredAlc.buckets.first { it.id == "alc_1_2" }.sampleCount)
+        assertEquals(4, configuredAlc.pairedDaysCount)
+    }
+
+    @Test
+    fun soberDaysOnly_excludesPreTrackingUntrackedAlcoholDays() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = (0..6).map { i ->
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                alcoholDrinks = if (i == 4) 2.0 else null,
+                steps = 5_000L,
+                recoveryScore = 70.0,
+            )
+        }
+        // Auto start = day 4 -> day 5 is inferred 0.0 (paired with day 6); days 0..3 untracked, day 4 drank.
+        val actSober = ImpactsCalculator.analyze(
+            days = days,
+            zoneId = zone,
+            excludeAlcoholConfounders = true,
+        ).first { it.category == ImpactCategory.ACTIVITY }
+        assertEquals(1, actSober.pairedDaysCount)
+    }
+
+    @Test
+    fun caffeineAndProtein_preserveExplicitZeroAndSkipNull() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = listOf(
+            // Day 0: calories present, caffeine & protein null -> MUST NOT be inferred as 0
+            DailyMetricSnapshot(dateIso = base.toString(), nutritionCaloriesKcal = 2000.0, recoveryScore = 70.0),
+            // Day 1: explicit 0 mg caffeine and 0 g protein -> MUST count in low buckets
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(1).toString(),
+                caffeineMg = 0.0,
+                nutritionProteinGrams = 0.0,
+                recoveryScore = 70.0,
+            ),
+            // Day 2: high caffeine & high protein
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(2).toString(),
+                caffeineMg = 220.0,
+                nutritionProteinGrams = 140.0,
+                recoveryScore = 65.0,
+            ),
+            // Day 3: outcome day for Day 2
+            DailyMetricSnapshot(dateIso = base.plusDays(3).toString(), recoveryScore = 68.0),
+        )
+        val groups = ImpactsCalculator.analyze(days, zone)
+        val caf = groups.first { it.category == ImpactCategory.CAFFEINE }
+        assertEquals(1, caf.buckets.first { it.id == "caf_low" }.sampleCount)
+        assertEquals(1, caf.buckets.first { it.id == "caf_high" }.sampleCount)
+
+        val pro = groups.first { it.category == ImpactCategory.PROTEIN }
+        assertEquals(1, pro.buckets.first { it.id == "pro_low" }.sampleCount)
+        assertEquals(1, pro.buckets.first { it.id == "pro_high" }.sampleCount)
+    }
+
+    @Test
+    fun habitsNextDay_skipsUnloggedDatesButCountsExplicitFalseAndPartiallyLoggedDates() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = (0..5).map { i ->
+            DailyMetricSnapshot(dateIso = base.plusDays(i.toLong()).toString(), recoveryScore = 70.0)
+        }
+        val habits = listOf(
+            HabitInfo(1L, "Meditate", "YES_NO", "DAILY", false, base.toString()),
+            HabitInfo(2L, "Stretch", "YES_NO", "DAILY", false, base.toString()),
+        )
+        val logs = listOf(
+            // Day 0: Meditate true (logged date)
+            HabitLogDay(1L, base.toString(), true, 1.0),
+            // Day 1: no active-habit logs -> MUST be skipped (untracked)
+            // Day 2: explicit false for Meditate -> counts as Not Completed
+            HabitLogDay(1L, base.plusDays(2).toString(), false, 0.0),
+            // Day 3: only Stretch logged -> Meditate counts as Not Completed on logged date
+            HabitLogDay(2L, base.plusDays(3).toString(), true, 1.0),
+        )
+        val exportMs = base.plusDays(5).atStartOfDay(zone).toInstant().toEpochMilli()
+        val result = ImpactsCalculator.analyzeHabitsNextDay(
+            days = days,
+            habits = habits,
+            habitLogs = logs,
+            backupExportedAtMs = exportMs,
+            zoneId = zone,
+        )
+        val meditate = result.warmingUpHabits.first { it.habit.habitId == 1L }
+        assertEquals(1, meditate.completedBucket.sampleCount)
+        assertEquals(2, meditate.notCompletedBucket.sampleCount)
+    }
 }

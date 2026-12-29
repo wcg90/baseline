@@ -639,11 +639,11 @@ object TodayDetailCalculator {
         today: DailyMetricSnapshot?,
         last7Desc: List<DailyMetricSnapshot>,
     ): NutritionDetail {
-        val cals = last7Desc.mapNotNull { it.nutritionCaloriesKcal?.takeIf { v -> v > 0.0 } }
-        val pro = last7Desc.mapNotNull { it.nutritionProteinGrams?.takeIf { v -> v > 0.0 } }
-        val carbs = last7Desc.mapNotNull { it.nutritionCarbsGrams?.takeIf { v -> v > 0.0 } }
-        val fat = last7Desc.mapNotNull { it.nutritionFatGrams?.takeIf { v -> v > 0.0 } }
-        val caf = last7Desc.mapNotNull { it.caffeineMg?.takeIf { v -> v > 0.0 } }
+        val cals = last7Desc.mapNotNull { it.nutritionCaloriesKcal }
+        val pro = last7Desc.mapNotNull { it.nutritionProteinGrams }
+        val carbs = last7Desc.mapNotNull { it.nutritionCarbsGrams }
+        val fat = last7Desc.mapNotNull { it.nutritionFatGrams }
+        val caf = last7Desc.mapNotNull { it.caffeineMg }
 
         val avgCals = cals.takeIf { it.isNotEmpty() }?.average()
         val avgPro = pro.takeIf { it.isNotEmpty() }?.average()
@@ -674,9 +674,11 @@ object TodayDetailCalculator {
             avg7dFat = avgFat,
             avg7dCaffeine = avgCaf,
             recent7Days = last7Desc.filter {
-                (it.nutritionCaloriesKcal ?: 0.0) > 0.0 ||
-                    (it.nutritionProteinGrams ?: 0.0) > 0.0 ||
-                    (it.caffeineMg ?: 0.0) > 0.0
+                it.nutritionCaloriesKcal != null ||
+                    it.nutritionProteinGrams != null ||
+                    it.nutritionCarbsGrams != null ||
+                    it.nutritionFatGrams != null ||
+                    it.caffeineMg != null
             },
         )
     }

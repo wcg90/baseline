@@ -118,9 +118,11 @@ class TodayViewModel(
         val bpSummary = ScoringEngine.summarizeBloodPressure(eligibleSorted, referenceDate)
         val warmupRemaining = (RollingStats.MIN_WARMUP_DAYS - prior60.size).coerceAtLeast(0)
         val showNutrition = eligibleSorted.takeLast(7).any {
-            (it.nutritionCaloriesKcal ?: 0.0) > 0.0 ||
-                (it.nutritionProteinGrams ?: 0.0) > 0.0 ||
-                (it.caffeineMg ?: 0.0) > 0.0
+            it.nutritionCaloriesKcal != null ||
+                it.nutritionProteinGrams != null ||
+                it.nutritionCarbsGrams != null ||
+                it.nutritionFatGrams != null ||
+                it.caffeineMg != null
         }
         val details = TodayDetailCalculator.build(
             todayMetric = todayMetric,

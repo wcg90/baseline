@@ -1199,7 +1199,7 @@ private fun NutritionDetailContent(
                     day.nutritionProteinGrams?.let { add("P ${it.roundToInt()}g") }
                     day.nutritionCarbsGrams?.let { add("C ${it.roundToInt()}g") }
                     day.nutritionFatGrams?.let { add("F ${it.roundToInt()}g") }
-                    day.caffeineMg?.takeIf { it > 0.0 }?.let { add("${it.roundToInt()}mg caf") }
+                    day.caffeineMg?.let { add("${it.roundToInt()}mg caf") }
                 }.joinToString(" · ").ifEmpty { null }
                 DetailHistoryRow(
                     date = day.date,

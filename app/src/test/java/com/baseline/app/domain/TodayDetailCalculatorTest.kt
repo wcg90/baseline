@@ -235,4 +235,41 @@ class TodayDetailCalculatorTest {
         assertTrue(bundle.weight.recentWeighIns.all { it.weightKg != null })
         assertEquals(5, bundle.weight.recentWeighIns.size)
     }
+
+    @Test
+    fun nutrition_averagesIncludeExplicitZeroAndExcludeNull() {
+        val days = listOf(
+            DailyMetricSnapshot(
+                dateIso = refDate.minusDays(2).toString(),
+                nutritionCaloriesKcal = 2000.0,
+                nutritionProteinGrams = 100.0,
+                caffeineMg = 200.0,
+            ),
+            DailyMetricSnapshot(
+                dateIso = refDate.minusDays(1).toString(),
+                // Untracked day (all null) must NOT dilute averages
+            ),
+            DailyMetricSnapshot(
+                dateIso = refDate.toString(),
+                nutritionCaloriesKcal = 0.0,
+                nutritionProteinGrams = 0.0,
+                caffeineMg = 0.0,
+            ),
+        )
+        val bundle = TodayDetailCalculator.build(
+            todayMetric = days.last(),
+            sortedDays = days,
+            prior60Days = emptyList(),
+            referenceDate = refDate,
+            sleepTargetMinutes = 450,
+            sleepDebt = SleepDebtCalculator.compute(days, 450, zone),
+            weightSummary = WeightEwmaCalculator.summarize(days, refDate),
+            bpSummary = ScoringEngine.summarizeBloodPressure(days, refDate),
+            healthMonitor = emptyList(),
+        )
+        assertEquals(1000.0, bundle.nutrition.avg7dCalories!!, 1e-6)
+        assertEquals(50.0, bundle.nutrition.avg7dProtein!!, 1e-6)
+        assertEquals(100.0, bundle.nutrition.avg7dCaffeine!!, 1e-6)
+        assertEquals(2, bundle.nutrition.recent7Days.size)
+    }
 }

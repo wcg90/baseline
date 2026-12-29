@@ -14,6 +14,7 @@ import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.HabitLogDay
 import com.baseline.app.domain.model.MoodDaySnapshot
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.scoring.AlcoholTrackingPolicy
 import java.time.LocalDate
 import java.util.Locale
 
@@ -38,6 +39,7 @@ data class ExternalCsvContext(
     val habits: List<HabitInfo> = emptyList(),
     val habitLogsByDate: Map<String, List<HabitLogDay>> = emptyMap(),
     val regimenExportDate: LocalDate? = null,
+    val alcoholTrackingStartDate: LocalDate? = null,
 )
 
 object GeminiShareLauncher {
@@ -53,6 +55,8 @@ object GeminiShareLauncher {
         impactsSummaryLines: List<String> = emptyList(),
     ): String {
         val slice = days.sortedBy { it.date }.takeLast(range.days)
+        val effectiveAlcoholStart = externalContext.alcoholTrackingStartDate
+            ?: AlcoholTrackingPolicy.resolveStartDate(days, null)
         val sb = StringBuilder()
         val extras = buildList {
             if (externalContext.valenceLinked) add("Valence mood")
@@ -138,7 +142,7 @@ object GeminiShareLauncher {
                 add(d.bodyFatPct.fmt(1))
                 add(d.bpSystolicAvg.fmt(0))
                 add(d.bpDiastolicAvg.fmt(0))
-                add(d.alcoholDrinks.fmt(1))
+                add(AlcoholTrackingPolicy.effectiveAlcoholDrinks(d, effectiveAlcoholStart).fmt(1))
 
                 if (includeSleepStages) {
                     add(d.sleepRemMinutes?.toString().orEmpty())
@@ -189,7 +193,10 @@ object GeminiShareLauncher {
             !date.isBefore(earliest)
         }
         if (eligible.isEmpty()) return null
-        val completedIds = logsForDate.filter { it.completed }.map { it.habitId }.toSet()
+        val eligibleIds = eligible.mapTo(HashSet()) { it.habitId }
+        val relevantLogs = logsForDate.filter { it.habitId in eligibleIds }
+        if (relevantLogs.isEmpty()) return null
+        val completedIds = relevantLogs.filter { it.completed }.map { it.habitId }.toSet()
         val done = eligible.count { it.habitId in completedIds }
         return (done.toDouble() / eligible.size.toDouble()) * 100.0
     }

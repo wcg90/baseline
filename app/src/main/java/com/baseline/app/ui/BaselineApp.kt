@@ -42,6 +42,7 @@ import com.baseline.app.di.AppContainer
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.TrendSection
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.scoring.AlcoholTrackingPolicy
 import com.baseline.app.domain.scoring.ImpactsCalculator
 import com.baseline.app.ui.impacts.ImpactsScreen
 import com.baseline.app.ui.impacts.ImpactsViewModel
@@ -158,9 +159,14 @@ fun BaselineApp(
                                     val exportDate = prefs.regimenLastImportedExportMs?.let {
                                         Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
                                     }
+                                    val effectiveAlcoholStartDate = AlcoholTrackingPolicy.resolveStartDate(
+                                        allDays = days,
+                                        configuredStartDateIso = prefs.alcoholTrackingStartDateIso,
+                                    )
                                     val impactGroups = ImpactsCalculator.analyze(
                                         days = days,
                                         sleepTargetMinutes = prefs.sleepTargetMinutes,
+                                        alcoholTrackingStartDate = effectiveAlcoholStartDate,
                                     )
                                     val summaryLines = impactGroups.flatMap { group ->
                                         group.buckets.filter { !it.isBaseline && it.isReady && it.deltaRecovery != null }
@@ -180,6 +186,7 @@ fun BaselineApp(
                                         habits = habits,
                                         habitLogsByDate = habitLogsByDate,
                                         regimenExportDate = exportDate,
+                                        alcoholTrackingStartDate = effectiveAlcoholStartDate,
                                     )
                                     showGeminiSheet = true
                                 }

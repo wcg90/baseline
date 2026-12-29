@@ -18,6 +18,7 @@ import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.scoring.AlcoholTrackingPolicy
 import com.baseline.app.notifications.MorningBriefEvaluator
 import com.baseline.app.notifications.MorningBriefNotificationHelper
 import com.baseline.app.notifications.MorningBriefScheduler
@@ -52,6 +53,7 @@ data class SettingsUiState(
     val bridge: BridgeUiState = BridgeUiState(),
     val backup: BackupUiState = BackupUiState(),
     val regimenHabits: List<HabitInfo> = emptyList(),
+    val autoAlcoholStartDateIso: String? = null,
 )
 
 class SettingsViewModel(
@@ -90,11 +92,13 @@ class SettingsViewModel(
         bridgeState,
         backupState,
         externalBridgeRepository.habitMetaFlow,
-    ) { core, bridge, backup, habits ->
+        repository.allDaysFlow,
+    ) { core, bridge, backup, habits, days ->
         core.copy(
             bridge = bridge,
             backup = backup,
             regimenHabits = habits.filter { !it.isArchived },
+            autoAlcoholStartDateIso = AlcoholTrackingPolicy.resolveStartDate(days, null)?.toString(),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -149,6 +153,12 @@ class SettingsViewModel(
     fun setDayCutoffHour(hour: Int) {
         viewModelScope.launch {
             preferencesRepository.setDayCutoffHour(hour)
+        }
+    }
+
+    fun setAlcoholTrackingStartDate(dateIso: String?) {
+        viewModelScope.launch {
+            preferencesRepository.setAlcoholTrackingStartDate(dateIso)
         }
     }
 

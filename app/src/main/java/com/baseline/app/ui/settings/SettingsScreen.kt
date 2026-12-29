@@ -33,7 +33,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -75,11 +79,14 @@ import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.ui.theme.RecoveryModerate
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val syncTimestampFmt = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
+private val alcoholDateFmt = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 
 @Composable
 fun SettingsScreen(
@@ -91,6 +98,7 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var editingCategory by remember { mutableStateOf<MetricSourceCategory?>(null) }
     var showHabitsDialog by remember { mutableStateOf(false) }
+    var showAlcoholDatePicker by remember { mutableStateOf(false) }
 
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract(),
@@ -662,6 +670,50 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+
+                    HorizontalDivider()
+
+                    val configuredStart = state.preferences.alcoholTrackingStartDateIso
+                        ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                    val autoStart = state.autoAlcoholStartDateIso
+                        ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                    val alcoholStartLabel = when {
+                        configuredStart != null -> configuredStart.format(alcoholDateFmt)
+                        autoStart != null -> "Auto · ${autoStart.format(alcoholDateFmt)}"
+                        else -> "Auto (first logged drink)"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAlcoholDatePicker = true },
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Alcohol Tracking Start", style = MaterialTheme.typography.bodyMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = alcoholStartLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Days on or after this date with no drinks logged count as 0; earlier days stay untracked.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -943,6 +995,70 @@ fun SettingsScreen(
                 TextButton(onClick = { showHabitsDialog = false }) { Text("Done") }
             },
         )
+    }
+
+    if (showAlcoholDatePicker) {
+        val currentConfigured = state.preferences.alcoholTrackingStartDateIso
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val fallbackAuto = state.autoAlcoholStartDateIso
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        AlcoholTrackingStartDateDialog(
+            initialDate = currentConfigured ?: fallbackAuto ?: LocalDate.now(),
+            hasCustomDate = currentConfigured != null,
+            onDismiss = { showAlcoholDatePicker = false },
+            onSelectDate = { selected ->
+                viewModel.setAlcoholTrackingStartDate(selected.toString())
+                showAlcoholDatePicker = false
+            },
+            onUseAuto = {
+                viewModel.setAlcoholTrackingStartDate(null)
+                showAlcoholDatePicker = false
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AlcoholTrackingStartDateDialog(
+    initialDate: LocalDate,
+    hasCustomDate: Boolean,
+    onDismiss: () -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    onUseAuto: () -> Unit,
+) {
+    val initialUtcMillis = remember(initialDate) {
+        initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    }
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
+
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val millis = datePickerState.selectedDateMillis
+                    val selected = if (millis != null) {
+                        Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                    } else {
+                        initialDate
+                    }
+                    onSelectDate(selected)
+                },
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (hasCustomDate) {
+                    TextButton(onClick = onUseAuto) { Text("Use Auto") }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    ) {
+        DatePicker(state = datePickerState)
     }
 }
 

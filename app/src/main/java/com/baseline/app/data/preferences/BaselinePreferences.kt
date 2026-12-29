@@ -54,6 +54,7 @@ data class BaselinePreferences(
     val regimenDisplayName: String? = null,
     val regimenLastImportedExportMs: Long? = null,
     val regimenPermissionLost: Boolean = false,
+    val alcoholTrackingStartDateIso: String? = null,
 ) {
     fun uriFor(source: ExternalSource): String? = when (source) {
         ExternalSource.VALENCE -> valenceBackupUri

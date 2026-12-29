@@ -53,4 +53,49 @@ class GeminiCsvExportTest {
         // Dec 19: 2 started active habits (Meditate + Stretch), 1 completed -> 50%
         assertTrue(csv.contains("2026-12-19,65,40,,,,,,,,,,,,,,,50"))
     }
+
+    @Test
+    fun csv_blanksUnloggedHabitDayAndDistinguishesExplicitFalseZero() {
+        val threeDays = listOf(
+            DailyMetricSnapshot(dateIso = "2026-12-18", recoveryScore = 70.0),
+            DailyMetricSnapshot(dateIso = "2026-12-19", recoveryScore = 71.0),
+            DailyMetricSnapshot(dateIso = "2026-12-20", recoveryScore = 72.0),
+        )
+        val ctx = ExternalCsvContext(
+            regimenLinked = true,
+            habits = listOf(
+                HabitInfo(1L, "Meditate", "YES_NO", "DAILY", false, "2026-12-18"),
+            ),
+            habitLogsByDate = mapOf(
+                "2026-12-18" to listOf(HabitLogDay(1L, "2026-12-18", true, 1.0)),
+                // 2026-12-19 has no logs -> blank (null), NOT 0
+                "2026-12-20" to listOf(HabitLogDay(1L, "2026-12-20", false, 0.0)),
+            ),
+            regimenExportDate = LocalDate.of(2026, 12, 20),
+        )
+        val csv = GeminiShareLauncher.buildCsvPrompt(threeDays, GeminiExportRange.D30, ctx)
+        val lines = csv.lines()
+        assertTrue(lines.any { it.startsWith("2026-12-18,") && it.endsWith(",100") })
+        assertTrue(lines.any { it.startsWith("2026-12-19,") && it.endsWith(",") })
+        assertTrue(lines.any { it.startsWith("2026-12-20,") && it.endsWith(",0") })
+    }
+
+    @Test
+    fun csv_leavesPreTrackingAlcoholBlankAndPostTrackingTrackedDayZero() {
+        val threeDays = listOf(
+            DailyMetricSnapshot(dateIso = "2026-12-17", steps = 5000L),
+            DailyMetricSnapshot(dateIso = "2026-12-18", steps = 6000L),
+            DailyMetricSnapshot(dateIso = "2026-12-19", steps = 7000L, alcoholDrinks = 2.0),
+        )
+        val ctx = ExternalCsvContext(
+            alcoholTrackingStartDate = LocalDate.of(2026, 12, 18),
+        )
+        val csv = GeminiShareLauncher.buildCsvPrompt(threeDays, GeminiExportRange.D30, ctx)
+        val rows = csv.lines().filter { it.startsWith("2026-12-") }.map { it.split(",") }
+        val header = csv.lines().first { it.startsWith("date,") }.split(",")
+        val alcIdx = header.indexOf("alcohol_drinks")
+        assertTrue(rows[0][alcIdx].isEmpty())
+        assertTrue(rows[1][alcIdx] == "0.0")
+        assertTrue(rows[2][alcIdx] == "2.0")
+    }
 }

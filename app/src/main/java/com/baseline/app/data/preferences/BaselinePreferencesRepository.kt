@@ -15,6 +15,7 @@ import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.SleepDebtCalculator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.time.LocalDate
 
 private val Context.baselineDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "baseline_preferences",
@@ -74,6 +75,9 @@ class BaselinePreferencesRepository(private val context: Context) {
             regimenDisplayName = prefs[extNameKey(ExternalSource.REGIMEN)],
             regimenLastImportedExportMs = prefs[extImportedKey(ExternalSource.REGIMEN)],
             regimenPermissionLost = prefs[extLostKey(ExternalSource.REGIMEN)] ?: false,
+            alcoholTrackingStartDateIso = prefs[KEY_ALCOHOL_TRACKING_START_DATE_ISO]
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() },
         )
     }
 
@@ -262,6 +266,20 @@ class BaselinePreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setAlcoholTrackingStartDate(dateIso: String?) {
+        val parsed = dateIso
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { raw -> runCatching { LocalDate.parse(raw) }.getOrNull() }
+        context.baselineDataStore.edit { prefs ->
+            if (parsed != null) {
+                prefs[KEY_ALCOHOL_TRACKING_START_DATE_ISO] = parsed.toString()
+            } else {
+                prefs.remove(KEY_ALCOHOL_TRACKING_START_DATE_ISO)
+            }
+        }
+    }
+
     private fun extUriKey(source: ExternalSource) =
         stringPreferencesKey("${source.name.lowercase()}_backup_uri")
 
@@ -293,6 +311,7 @@ class BaselinePreferencesRepository(private val context: Context) {
         private val KEY_AUTO_BACKUP_DISPLAY_NAME = stringPreferencesKey("auto_backup_display_name")
         private val KEY_AUTO_BACKUP_LAST_EXPORT_MS = longPreferencesKey("auto_backup_last_export_ms")
         private val KEY_AUTO_BACKUP_PERMISSION_LOST = booleanPreferencesKey("auto_backup_permission_lost")
+        private val KEY_ALCOHOL_TRACKING_START_DATE_ISO = stringPreferencesKey("alcohol_tracking_start_date_iso")
 
         private fun priorityKey(category: MetricSourceCategory) =
             stringPreferencesKey("source_priority_${category.name.lowercase()}")

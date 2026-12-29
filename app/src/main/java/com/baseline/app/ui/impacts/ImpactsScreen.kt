@@ -75,6 +75,7 @@ import com.baseline.app.domain.model.ImpactCategory
 import com.baseline.app.domain.model.ImpactsWindow
 import com.baseline.app.domain.model.SameDayMoodBucket
 import com.baseline.app.domain.model.SameDayRecoveryMoodAnalysis
+import com.baseline.app.domain.scoring.AlcoholTrackingPolicy
 import com.baseline.app.domain.scoring.ImpactConfidence
 import com.baseline.app.domain.scoring.ImpactsCalculator
 import com.baseline.app.ui.theme.FlagMuted
@@ -88,10 +89,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private val alcoholBaselineDateFmt = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 
 data class ImpactsUiState(
     val syncedDaysCount: Int = 0,
@@ -110,6 +115,7 @@ data class ImpactsUiState(
     val regimenPermissionLost: Boolean = false,
     val habitsAnalysis: HabitsImpactAnalysis? = null,
     val hiddenActiveHabits: List<HabitInfo> = emptyList(),
+    val effectiveAlcoholStartDate: LocalDate? = null,
 )
 
 private data class BridgeBundle(
@@ -120,6 +126,7 @@ private data class BridgeBundle(
     val valencePermissionLost: Boolean,
     val regimenPermissionLost: Boolean,
     val sleepTargetMinutes: Int,
+    val alcoholTrackingStartDateIso: String?,
     val moods: List<com.baseline.app.domain.model.MoodDaySnapshot>,
     val habits: List<HabitInfo>,
     val habitLogs: List<com.baseline.app.domain.model.HabitLogDay>,
@@ -148,6 +155,7 @@ class ImpactsViewModel(
             valencePermissionLost = prefs.valencePermissionLost,
             regimenPermissionLost = prefs.regimenPermissionLost,
             sleepTargetMinutes = prefs.sleepTargetMinutes,
+            alcoholTrackingStartDateIso = prefs.alcoholTrackingStartDateIso,
             moods = moods,
             habits = habits,
             habitLogs = logs,
@@ -162,6 +170,10 @@ class ImpactsViewModel(
         bridgeFlow,
     ) { allDays, excludeAlcohol, window, habitOutcome, bridge ->
         val sorted = allDays.sortedBy { it.date }
+        val effectiveAlcoholStartDate = AlcoholTrackingPolicy.resolveStartDate(
+            allDays = sorted,
+            configuredStartDateIso = bridge.alcoholTrackingStartDateIso,
+        )
         val days = if (window.days != null) sorted.takeLast(window.days) else sorted
         val allowedDates = days.map { it.dateIso }.toSet()
         val windowMoods = if (window.days != null) {
@@ -176,12 +188,14 @@ class ImpactsViewModel(
             zoneId = zone,
             excludeAlcoholConfounders = excludeAlcohol,
             sleepTargetMinutes = bridge.sleepTargetMinutes,
+            alcoholTrackingStartDate = effectiveAlcoholStartDate,
         )
         val moodNextDay = if (bridge.prefsValenceLinked) {
             ImpactsCalculator.analyzeMoodNextDay(
                 days = days,
                 moods = windowMoods,
                 excludeAlcoholConfounders = excludeAlcohol,
+                alcoholTrackingStartDate = effectiveAlcoholStartDate,
             )
         } else {
             null
@@ -191,6 +205,7 @@ class ImpactsViewModel(
                 days = days,
                 moods = windowMoods,
                 excludeAlcoholConfounders = excludeAlcohol,
+                alcoholTrackingStartDate = effectiveAlcoholStartDate,
             )
         } else {
             null
@@ -204,6 +219,7 @@ class ImpactsViewModel(
                 zoneId = zone,
                 excludeAlcoholConfounders = excludeAlcohol,
                 moods = if (bridge.prefsValenceLinked) windowMoods else emptyList(),
+                alcoholTrackingStartDate = effectiveAlcoholStartDate,
             )
         } else {
             null
@@ -238,6 +254,7 @@ class ImpactsViewModel(
             regimenPermissionLost = bridge.regimenPermissionLost,
             habitsAnalysis = habitsAnalysis,
             hiddenActiveHabits = hiddenHabits,
+            effectiveAlcoholStartDate = effectiveAlcoholStartDate,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ImpactsUiState())
 
@@ -316,7 +333,7 @@ fun ImpactsScreen(
                 }
                 if (state.soberDaysOnly) {
                     Text(
-                        text = "Excluding alcohol-confounded pairs from non-Alcohol cards. Alcohol card stays unfiltered.",
+                        text = "Excluding drinking and untracked-alcohol days from non-Alcohol cards. Alcohol card stays unfiltered.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -327,7 +344,11 @@ fun ImpactsScreen(
 
         // Core Health Connect Impact Groups (Alcohol, Activity, Sleep Timing)
         items(state.groups, key = { it.category.name }) { group ->
-            ImpactGroupCard(group = group)
+            ImpactGroupCard(
+                group = group,
+                effectiveAlcoholStartDate = state.effectiveAlcoholStartDate,
+                onConfigureAlcoholTracking = onOpenSettings,
+            )
         }
 
         // Valence Mood Overlays (only when linked)
@@ -561,7 +582,11 @@ private fun SectionOverlayHeader(
 }
 
 @Composable
-private fun ImpactGroupCard(group: ImpactAnalysisGroup) {
+private fun ImpactGroupCard(
+    group: ImpactAnalysisGroup,
+    effectiveAlcoholStartDate: LocalDate? = null,
+    onConfigureAlcoholTracking: (() -> Unit)? = null,
+) {
     val icon = when (group.category) {
         ImpactCategory.ALCOHOL -> Icons.Outlined.LocalBar
         ImpactCategory.ACTIVITY -> Icons.AutoMirrored.Outlined.DirectionsRun
@@ -607,6 +632,28 @@ private fun ImpactGroupCard(group: ImpactAnalysisGroup) {
                 if (idx < group.buckets.lastIndex) {
                     HorizontalDivider()
                 }
+            }
+
+            if (group.category == ImpactCategory.ALCOHOL) {
+                val baselineNote = if (effectiveAlcoholStartDate != null) {
+                    "0-drink baseline since ${effectiveAlcoholStartDate.format(alcoholBaselineDateFmt)} · Change"
+                } else {
+                    "Untracked until first logged drink · Configure"
+                }
+                Text(
+                    text = baselineNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .let { mod ->
+                            if (onConfigureAlcoholTracking != null) {
+                                mod.clickable(onClick = onConfigureAlcoholTracking)
+                            } else {
+                                mod
+                            }
+                        }
+                        .padding(top = 2.dp),
+                )
             }
         }
     }

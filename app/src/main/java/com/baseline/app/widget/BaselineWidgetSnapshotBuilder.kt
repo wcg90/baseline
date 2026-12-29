@@ -161,9 +161,11 @@ object BaselineWidgetSnapshotBuilder {
         val respRateDisplay = latestResp?.let { String.format(Locale.US, "%.1f br/m", it) } ?: "—"
 
         val showNutrition = recent7Eligible.any {
-            (it.nutritionCaloriesKcal ?: 0.0) > 0.0 ||
-                (it.nutritionProteinGrams ?: 0.0) > 0.0 ||
-                (it.caffeineMg ?: 0.0) > 0.0
+            it.nutritionCaloriesKcal != null ||
+                it.nutritionProteinGrams != null ||
+                it.nutritionCarbsGrams != null ||
+                it.nutritionFatGrams != null ||
+                it.caffeineMg != null
         }
         val nutritionCalDisplay = todayMetric?.nutritionCaloriesKcal?.roundToInt()?.let {
             "${UnitConverter.formatNumber(it.toLong())} kcal"
@@ -173,7 +175,7 @@ object BaselineWidgetSnapshotBuilder {
             todayMetric?.nutritionCarbsGrams?.let { add("C ${it.roundToInt()}g") }
             todayMetric?.nutritionFatGrams?.let { add("F ${it.roundToInt()}g") }
         }.joinToString(" · ")
-        val caffeineDisplay = todayMetric?.caffeineMg?.takeIf { it > 0.0 }?.let {
+        val caffeineDisplay = todayMetric?.caffeineMg?.let {
             "${it.roundToInt()} mg"
         } ?: "—"
 

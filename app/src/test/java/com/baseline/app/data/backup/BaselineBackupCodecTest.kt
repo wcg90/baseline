@@ -136,4 +136,29 @@ class BaselineBackupCodecTest {
             decoded.settings.sourcePriorities,
         )
     }
+
+    @Test
+    fun roundTripsAlcoholTrackingStartDate() {
+        val prefs = BaselinePreferences(alcoholTrackingStartDateIso = "2026-11-15")
+        val json = BaselineBackupCodec.encode(emptyList(), prefs, exportedAtMs = 1700000000000L)
+        val decoded = BaselineBackupCodec.decode(json)
+        assertEquals("2026-11-15", decoded.settings.alcoholTrackingStartDateIso)
+    }
+
+    @Test
+    fun legacyBackupWithoutAlcoholTrackingStartDate_decodesAsNull() {
+        val json = """
+            {
+              "app": "Baseline",
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "settings": {
+                "sleepTargetMinutes": 450
+              },
+              "dailyMetrics": []
+            }
+        """.trimIndent()
+        val decoded = BaselineBackupCodec.decode(json)
+        assertNull(decoded.settings.alcoholTrackingStartDateIso)
+    }
 }
