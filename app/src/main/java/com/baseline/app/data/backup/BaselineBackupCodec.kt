@@ -16,6 +16,7 @@ data class ParsedBackupSettings(
     val backfillDays: Int? = null,
     val sourcePriorities: Map<MetricSourceCategory, String>? = null,
     val alcoholTrackingStartDateIso: String? = null,
+    val hasAlcoholTrackingStartDate: Boolean = false,
 )
 
 data class ParsedBaselineBackup(
@@ -60,10 +61,10 @@ object BaselineBackupCodec {
                             }
                         }
                     put("sourcePriorities", prioritiesObj)
-                    prefs.alcoholTrackingStartDateIso
+                    val alcoholStart = prefs.alcoholTrackingStartDateIso
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() }
-                        ?.let { put("alcoholTrackingStartDateIso", it) }
+                    put("alcoholTrackingStartDateIso", alcoholStart ?: JSONObject.NULL)
                 },
             )
             val arr = JSONArray()
@@ -120,6 +121,19 @@ object BaselineBackupCodec {
                 }
             }
         }
+        val alcoholStartPresent = settingsObj?.has("alcoholTrackingStartDateIso") == true
+        val alcoholStartIsExplicitAuto = alcoholStartPresent && (
+            settingsObj!!.isNull("alcoholTrackingStartDateIso") ||
+                settingsObj.optString("alcoholTrackingStartDateIso", "").trim().isEmpty()
+            )
+        val parsedAlcoholStart = if (alcoholStartPresent && !alcoholStartIsExplicitAuto) {
+            settingsObj!!.optString("alcoholTrackingStartDateIso", "")
+                .trim()
+                .let { raw -> runCatching { LocalDate.parse(raw).toString() }.getOrNull() }
+        } else {
+            null
+        }
+        val hasAlcoholStartSetting = alcoholStartIsExplicitAuto || parsedAlcoholStart != null
         val settings = ParsedBackupSettings(
             sleepTargetMinutes = settingsObj.optNullableInt("sleepTargetMinutes"),
             dayCutoffHour = settingsObj.optNullableInt("dayCutoffHour"),
@@ -128,12 +142,8 @@ object BaselineBackupCodec {
                 ?.let { raw -> runCatching { WeightUnit.valueOf(raw) }.getOrNull() },
             backfillDays = settingsObj.optNullableInt("backfillDays"),
             sourcePriorities = parsedPriorities,
-            alcoholTrackingStartDateIso = settingsObj
-                ?.takeIf { it.has("alcoholTrackingStartDateIso") && !it.isNull("alcoholTrackingStartDateIso") }
-                ?.optString("alcoholTrackingStartDateIso", "")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { raw -> runCatching { LocalDate.parse(raw).toString() }.getOrNull() },
+            alcoholTrackingStartDateIso = parsedAlcoholStart,
+            hasAlcoholTrackingStartDate = hasAlcoholStartSetting,
         )
 
         val arr = root.optJSONArray("dailyMetrics")

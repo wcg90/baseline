@@ -1,3 +1,2 @@
-- Distinguishes untracked days from explicit 0 values across Trends charts, Impacts, Health Connect nutrition sync, Today/Widget summaries, and Gemini CSV exports.
-- Adds an Alcohol Tracking Start setting (defaulting to Auto: first logged drink) so pre-tracking days stay untracked while post-start sober days count as 0.
-- Breaks Trends lines across missing days, shows tracked-day counts, and plots explicit 0 values cleanly.
+- Tightens Impacts "Sober days only" filtering so missing/untracked days are excluded consistently across mood and sleep analyses.
+- Restores the Alcohol Tracking Start preference cleanly to Auto mode from JSON backups while keeping legacy backup compatibility.

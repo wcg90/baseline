@@ -392,17 +392,17 @@ class ImpactsCalculatorTest {
         assertEquals(15, actUnf.pairedDaysCount)
         assertEquals(10, actSob.pairedDaysCount)
 
-        // Sleep Timing (morning D) excludes D when D-1 had alcohol (days 1..5 removed: 16 -> 11)
+        // Sleep Timing (morning D) excludes D when D-1 had alcohol or is missing/untracked (days 0..5 removed: 16 -> 10)
         val sleepUnf = unfiltered.first { it.category == ImpactCategory.SLEEP_TIMING }
         val sleepSob = sober.first { it.category == ImpactCategory.SLEEP_TIMING }
         assertEquals(16, sleepUnf.pairedDaysCount)
-        assertEquals(11, sleepSob.pairedDaysCount)
+        assertEquals(10, sleepSob.pairedDaysCount)
 
-        // Same-Day Recovery -> Mood (Day D) excludes D when D-1 had alcohol (days 1..5 removed: 16 -> 11)
+        // Same-Day Recovery -> Mood (Day D) excludes D when D-1 had alcohol or is missing/untracked (days 0..5 removed: 16 -> 10)
         val sameUnf = ImpactsCalculator.analyzeSameDayRecoveryToMood(days, moods, excludeAlcoholConfounders = false)
         val sameSob = ImpactsCalculator.analyzeSameDayRecoveryToMood(days, moods, excludeAlcoholConfounders = true)
         assertEquals(16, sameUnf.pairedDaysCount)
-        assertEquals(11, sameSob.pairedDaysCount)
+        assertEquals(10, sameSob.pairedDaysCount)
     }
 
     @Test
@@ -451,6 +451,55 @@ class ImpactsCalculatorTest {
             excludeAlcoholConfounders = true,
         ).first { it.category == ImpactCategory.ACTIVITY }
         assertEquals(1, actSober.pairedDaysCount)
+    }
+
+    @Test
+    fun soberDaysOnly_excludesMissingSnapshotForMoodAndPriorDayGap() {
+        val base = LocalDate.of(2026, 10, 1)
+        // Day 0: start date (0 drinks); Day 1: missing row (mid-window gap); Days 2..4: tracked sober days.
+        val days = listOf(0, 2, 3, 4).map { i ->
+            val d = base.plusDays(i.toLong())
+            DailyMetricSnapshot(
+                dateIso = d.toString(),
+                alcoholDrinks = if (i == 0) 0.0 else null,
+                steps = 5_000L,
+                sleepStartEpochMs = epoch(d.minusDays(1), 23, 0),
+                recoveryScore = 70.0,
+                hrvRmssdMs = 60.0,
+                restingHrBpm = 55.0,
+                sleepMinutes = 450,
+            )
+        }
+        val moods = (0..4).map { i ->
+            MoodDaySnapshot(base.plusDays(i.toLong()).toString(), 4.5, 4.0, 1, "HIGH_PLEASANT", 0)
+        }
+
+        // analyzeMoodNextDay: Day 1 mood has no DailyMetricSnapshot row -> excluded; Day 0->1 is missing outcome;
+        // Day 2->3 and Day 3->4 remain (2 pairs).
+        val moodNextSob = ImpactsCalculator.analyzeMoodNextDay(
+            days = days,
+            moods = moods,
+            excludeAlcoholConfounders = true,
+        )
+        assertEquals(2, moodNextSob.pairedDaysCount)
+
+        // Sleep Duration, Sleep Timing, and Same-Day Recovery -> Mood:
+        // Day 0 (D-1 missing) and Day 2 (D-1 gap day missing) are excluded; Days 3 and 4 remain (2 pairs).
+        val groupsSob = ImpactsCalculator.analyze(
+            days = days,
+            zoneId = zone,
+            excludeAlcoholConfounders = true,
+        )
+        val sleepDurSob = groupsSob.first { it.category == ImpactCategory.SLEEP_DURATION }
+        val sleepTimSob = groupsSob.first { it.category == ImpactCategory.SLEEP_TIMING }
+        val sameDaySob = ImpactsCalculator.analyzeSameDayRecoveryToMood(
+            days = days,
+            moods = moods,
+            excludeAlcoholConfounders = true,
+        )
+        assertEquals(2, sleepDurSob.pairedDaysCount)
+        assertEquals(2, sleepTimSob.pairedDaysCount)
+        assertEquals(2, sameDaySob.pairedDaysCount)
     }
 
     @Test

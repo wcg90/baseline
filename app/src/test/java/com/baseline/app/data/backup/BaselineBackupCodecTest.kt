@@ -5,7 +5,9 @@ import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.WeightUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BaselineBackupCodecTest {
@@ -142,7 +144,17 @@ class BaselineBackupCodecTest {
         val prefs = BaselinePreferences(alcoholTrackingStartDateIso = "2026-11-15")
         val json = BaselineBackupCodec.encode(emptyList(), prefs, exportedAtMs = 1700000000000L)
         val decoded = BaselineBackupCodec.decode(json)
+        assertTrue(decoded.settings.hasAlcoholTrackingStartDate)
         assertEquals("2026-11-15", decoded.settings.alcoholTrackingStartDateIso)
+    }
+
+    @Test
+    fun roundTripsAutoAlcoholTrackingStartDate() {
+        val prefs = BaselinePreferences(alcoholTrackingStartDateIso = null)
+        val json = BaselineBackupCodec.encode(emptyList(), prefs, exportedAtMs = 1700000000000L)
+        val decoded = BaselineBackupCodec.decode(json)
+        assertTrue(decoded.settings.hasAlcoholTrackingStartDate)
+        assertNull(decoded.settings.alcoholTrackingStartDateIso)
     }
 
     @Test
@@ -159,6 +171,25 @@ class BaselineBackupCodecTest {
             }
         """.trimIndent()
         val decoded = BaselineBackupCodec.decode(json)
+        assertFalse(decoded.settings.hasAlcoholTrackingStartDate)
+        assertNull(decoded.settings.alcoholTrackingStartDateIso)
+    }
+
+    @Test
+    fun malformedAlcoholTrackingStartDate_isIgnored() {
+        val json = """
+            {
+              "app": "Baseline",
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "settings": {
+                "alcoholTrackingStartDateIso": "not-a-date"
+              },
+              "dailyMetrics": []
+            }
+        """.trimIndent()
+        val decoded = BaselineBackupCodec.decode(json)
+        assertFalse(decoded.settings.hasAlcoholTrackingStartDate)
         assertNull(decoded.settings.alcoholTrackingStartDateIso)
     }
 }

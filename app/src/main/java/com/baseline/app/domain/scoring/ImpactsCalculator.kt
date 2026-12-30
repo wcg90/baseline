@@ -820,10 +820,10 @@ object ImpactsCalculator {
     private fun DailyMetricSnapshot?.isExcludedBySoberFilter(
         alcoholTrackingStartDate: LocalDate?,
     ): Boolean {
-        if (this == null) return false
         if (alcoholTrackingStartDate == null) {
-            return this.alcoholDrinks != null && this.alcoholDrinks > 0.0
+            return this != null && this.alcoholDrinks != null && this.alcoholDrinks > 0.0
         }
+        if (this == null) return true
         val drinks = AlcoholTrackingPolicy.effectiveAlcoholDrinks(this, alcoholTrackingStartDate)
         return drinks == null || drinks > 0.0
     }
