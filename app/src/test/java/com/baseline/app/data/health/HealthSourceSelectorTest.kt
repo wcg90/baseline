@@ -69,17 +69,118 @@ class HealthSourceSelectorTest {
                 add(WeightSample(day1.plusDays(offset.toLong()), 104.7, HealthSourceSelector.PKG_MYFITNESSPAL))
             }
         }
-        val filtered = HealthSourceSelector.filterCategorySingleSource(
+        val filtered = HealthSourceSelector.filterPrimaryPerDateSingleSource(
+            items = samples,
+            category = MetricSourceCategory.WEIGHT_BODY_COMP,
+            preferredPackage = null,
+            packageOf = { it.pkg },
+            dateOf = { it.date },
+        ).values.flatten()
+        assertEquals(2, filtered.size)
+        assertEquals(setOf(day1, day10), filtered.map { it.date }.toSet())
+        assertTrue(filtered.all { it.pkg == HealthSourceSelector.PKG_FITBIT })
+        assertNull(filtered.find { it.date == day1.plusDays(1) })
+    }
+
+    @Test
+    fun weight_primaryPerDate_preservesDailyScaleWhenHigherRankedAppHasSingleWeighIn() {
+        val nov2 = LocalDate.of(2026, 11, 2)
+        val dec4 = LocalDate.of(2026, 12, 4)
+        val dec23 = LocalDate.of(2026, 12, 23)
+        val dec24 = LocalDate.of(2026, 12, 24)
+        val scalePkg = "com.example.smartscale"
+        val samples = buildList {
+            add(WeightSample(nov2, 106.4, HealthSourceSelector.PKG_FITBIT))
+            for (dayOffset in 0..20) {
+                add(WeightSample(dec4.plusDays(dayOffset.toLong()), 102.5 - dayOffset * 0.05, scalePkg))
+            }
+        }
+        val fullWindow = HealthSourceSelector.filterPrimaryPerDateSingleSource(
             items = samples,
             category = MetricSourceCategory.WEIGHT_BODY_COMP,
             preferredPackage = null,
             packageOf = { it.pkg },
             dateOf = { it.date },
         )
-        assertEquals(2, filtered.size)
-        assertEquals(setOf(day1, day10), filtered.map { it.date }.toSet())
-        assertTrue(filtered.all { it.pkg == HealthSourceSelector.PKG_FITBIT })
-        assertNull(filtered.find { it.date == day1.plusDays(1) })
+        assertEquals(22, fullWindow.size)
+        assertEquals(HealthSourceSelector.PKG_FITBIT, fullWindow[nov2]!!.single().pkg)
+        assertEquals(scalePkg, fullWindow[dec4]!!.single().pkg)
+        assertEquals(scalePkg, fullWindow[dec23]!!.single().pkg)
+        assertEquals(scalePkg, fullWindow[dec24]!!.single().pkg)
+
+        // 7-day incremental window (Dec 18..24) must match 365-day window on Dec 23-24
+        val weekWindow = HealthSourceSelector.filterPrimaryPerDateSingleSource(
+            items = samples.filter { !it.date.isBefore(LocalDate.of(2026, 12, 18)) },
+            category = MetricSourceCategory.WEIGHT_BODY_COMP,
+            preferredPackage = null,
+            packageOf = { it.pkg },
+            dateOf = { it.date },
+        )
+        assertEquals(weekWindow[dec23], fullWindow[dec23])
+        assertEquals(weekWindow[dec24], fullWindow[dec24])
+    }
+
+    @Test
+    fun weight_primaryPerDate_fallsBackToAggregatorWhenNoPrimaryExists() {
+        val day1 = LocalDate.of(2026, 12, 20)
+        val day2 = LocalDate.of(2026, 12, 21)
+        val samples = listOf(
+            WeightSample(day1, 90.0, HealthSourceSelector.PKG_MYFITNESSPAL),
+            WeightSample(day2, 89.8, HealthSourceSelector.PKG_MYFITNESSPAL),
+        )
+        val result = HealthSourceSelector.filterPrimaryPerDateSingleSource(
+            items = samples,
+            category = MetricSourceCategory.WEIGHT_BODY_COMP,
+            preferredPackage = null,
+            packageOf = { it.pkg },
+            dateOf = { it.date },
+        )
+        assertEquals(2, result.size)
+        assertEquals(90.0, result[day1]!!.single().kg, 0.0001)
+        assertEquals(89.8, result[day2]!!.single().kg, 0.0001)
+    }
+
+    @Test
+    fun hrvAndRestingHr_primaryPerDate_preservesBothWearableErasAndExcludesGoogleFitEchoes() {
+        val day1 = LocalDate.of(2026, 11, 2)
+        val day2 = LocalDate.of(2026, 12, 10)
+        val day3 = LocalDate.of(2026, 12, 11)
+        val buckets = mapOf(
+            day1 to mapOf(
+                HealthSourceSelector.PKG_FITBIT to avgOf(42.0),
+                HealthSourceSelector.PKG_OURA to avgOf(38.0),
+                HealthSourceSelector.PKG_GOOGLE_FIT to avgOf(99.0),
+            ),
+            day2 to mapOf(
+                HealthSourceSelector.PKG_OURA to avgOf(45.0),
+                HealthSourceSelector.PKG_GOOGLE_FIT to avgOf(99.0),
+            ),
+            day3 to mapOf(
+                HealthSourceSelector.PKG_GOOGLE_FIT to avgOf(99.0),
+            ),
+        )
+        val hrv = HealthSourceSelector.selectDailyAverages(
+            bucketsByDateAndPkg = buckets,
+            category = MetricSourceCategory.HRV,
+            preferredPackage = null,
+            categoryWide = false,
+            excludeAggregatorsWhenPrimaryPresent = true,
+        )
+        // Same-day overlap picks Fitbit (no blending); Oura day preserved; Google Fit echo excluded
+        assertEquals(42.0, hrv[day1]!!, 0.0001)
+        assertEquals(45.0, hrv[day2]!!, 0.0001)
+        assertNull(hrv[day3])
+
+        val rhr = HealthSourceSelector.selectDailyAverages(
+            bucketsByDateAndPkg = buckets,
+            category = MetricSourceCategory.RESTING_HR,
+            preferredPackage = null,
+            categoryWide = false,
+            excludeAggregatorsWhenPrimaryPresent = true,
+        )
+        assertEquals(42.0, rhr[day1]!!, 0.0001)
+        assertEquals(45.0, rhr[day2]!!, 0.0001)
+        assertNull(rhr[day3])
     }
 
     @Test

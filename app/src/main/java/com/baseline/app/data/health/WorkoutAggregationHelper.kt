@@ -72,13 +72,13 @@ object WorkoutAggregationHelper {
         val valid = spans.filter { it.endTime.isAfter(it.startTime) }
         if (valid.isEmpty()) return emptyMap()
 
-        val selected = HealthSourceSelector.filterCategorySingleSource(
+        val selected = HealthSourceSelector.filterPrimaryPerDateSingleSource(
             items = valid,
             category = MetricSourceCategory.WORKOUTS,
             preferredPackage = preferredPackage,
             packageOf = { it.packageName },
             dateOf = { LogicalClock.logicalDate(it.startTime, zoneId, cutoffHour) },
-        )
+        ).values.flatten()
         if (selected.isEmpty()) return emptyMap()
 
         val merged = mergeOverlappingIntervals(selected)
@@ -112,13 +112,13 @@ object WorkoutAggregationHelper {
         val valid = spans.filter { it.endTime.isAfter(it.startTime) }
         if (valid.isEmpty()) return emptyMap()
 
-        val selected = HealthSourceSelector.filterCategorySingleSource(
+        val selected = HealthSourceSelector.filterPrimaryPerDateSingleSource(
             items = valid,
             category = MetricSourceCategory.WORKOUTS,
             preferredPackage = preferredPackage,
             packageOf = { it.packageName },
             dateOf = { LogicalClock.logicalDate(it.startTime, zoneId, cutoffHour) },
-        )
+        ).values.flatten()
         if (selected.isEmpty()) return emptyMap()
 
         return mergeOverlappingIntervals(selected)

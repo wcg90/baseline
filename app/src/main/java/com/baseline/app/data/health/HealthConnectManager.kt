@@ -468,7 +468,7 @@ class HealthConnectManager(private val context: Context) {
             }
         }
 
-        // 5. HRV (RMSSD) — streamed per (date, package), category-wide single-source selection
+        // 5. HRV (RMSSD) — streamed per (date, package), per-date primary single-source selection
         if (PERM_HRV in granted) {
             val preferred = prefs.preferredPackageFor(MetricSourceCategory.HRV)
             val buckets = HashMap<LocalDate, HashMap<String, RunningAverage>>()
@@ -491,14 +491,15 @@ class HealthConnectManager(private val context: Context) {
                     bucketsByDateAndPkg = buckets,
                     category = MetricSourceCategory.HRV,
                     preferredPackage = preferred,
-                    categoryWide = true,
+                    categoryWide = false,
+                    excludeAggregatorsWhenPrimaryPresent = true,
                 ).forEach { (date, avg) ->
                     accumulators[date]?.hrvRmssdMs = avg
                 }
             }
         }
 
-        // 6. Resting Heart Rate — streamed per (date, package), category-wide single-source selection
+        // 6. Resting Heart Rate — streamed per (date, package), per-date primary single-source selection
         if (PERM_RESTING_HR in granted) {
             val preferred = prefs.preferredPackageFor(MetricSourceCategory.RESTING_HR)
             val buckets = HashMap<LocalDate, HashMap<String, RunningAverage>>()
@@ -521,14 +522,15 @@ class HealthConnectManager(private val context: Context) {
                     bucketsByDateAndPkg = buckets,
                     category = MetricSourceCategory.RESTING_HR,
                     preferredPackage = preferred,
-                    categoryWide = true,
+                    categoryWide = false,
+                    excludeAggregatorsWhenPrimaryPresent = true,
                 ).forEach { (date, avg) ->
                     accumulators[date]?.restingHrBpm = avg
                 }
             }
         }
 
-        // 7. Weight, Body Fat, Lean Body Mass (share WEIGHT_BODY_COMP category-wide single-source selection)
+        // 7. Weight, Body Fat, Lean Body Mass (share WEIGHT_BODY_COMP per-date primary single-source selection)
         val preferredBodyComp = prefs.preferredPackageFor(MetricSourceCategory.WEIGHT_BODY_COMP)
         if (PERM_WEIGHT in granted) {
             val result = readAllRecordsResult<WeightRecord>(
@@ -541,17 +543,15 @@ class HealthConnectManager(private val context: Context) {
                     discovered.getValue(MetricSourceCategory.WEIGHT_BODY_COMP)
                         .add(rec.metadata.dataOrigin.packageName)
                 }
-                HealthSourceSelector.filterCategorySingleSource(
+                HealthSourceSelector.filterPrimaryPerDateSingleSource(
                     items = result.records,
                     category = MetricSourceCategory.WEIGHT_BODY_COMP,
                     preferredPackage = preferredBodyComp,
                     packageOf = { it.metadata.dataOrigin.packageName },
                     dateOf = { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) },
-                )
-                    .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        accumulators[date]?.weightKg = list.maxByOrNull { it.time }?.weight?.inKilograms
-                    }
+                ).forEach { (date, list) ->
+                    accumulators[date]?.weightKg = list.maxByOrNull { it.time }?.weight?.inKilograms
+                }
             }
         }
         if (PERM_BODY_FAT in granted) {
@@ -565,17 +565,15 @@ class HealthConnectManager(private val context: Context) {
                     discovered.getValue(MetricSourceCategory.WEIGHT_BODY_COMP)
                         .add(rec.metadata.dataOrigin.packageName)
                 }
-                HealthSourceSelector.filterCategorySingleSource(
+                HealthSourceSelector.filterPrimaryPerDateSingleSource(
                     items = result.records,
                     category = MetricSourceCategory.WEIGHT_BODY_COMP,
                     preferredPackage = preferredBodyComp,
                     packageOf = { it.metadata.dataOrigin.packageName },
                     dateOf = { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) },
-                )
-                    .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        accumulators[date]?.bodyFatPct = list.maxByOrNull { it.time }?.percentage?.value
-                    }
+                ).forEach { (date, list) ->
+                    accumulators[date]?.bodyFatPct = list.maxByOrNull { it.time }?.percentage?.value
+                }
             }
         }
         if (PERM_LEAN_BODY_MASS in granted) {
@@ -589,17 +587,15 @@ class HealthConnectManager(private val context: Context) {
                     discovered.getValue(MetricSourceCategory.WEIGHT_BODY_COMP)
                         .add(rec.metadata.dataOrigin.packageName)
                 }
-                HealthSourceSelector.filterCategorySingleSource(
+                HealthSourceSelector.filterPrimaryPerDateSingleSource(
                     items = result.records,
                     category = MetricSourceCategory.WEIGHT_BODY_COMP,
                     preferredPackage = preferredBodyComp,
                     packageOf = { it.metadata.dataOrigin.packageName },
                     dateOf = { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) },
-                )
-                    .groupBy { LogicalClock.logicalDate(it.time, zoneId, cutoffHour) }
-                    .forEach { (date, list) ->
-                        accumulators[date]?.leanMassKg = list.maxByOrNull { it.time }?.mass?.inKilograms
-                    }
+                ).forEach { (date, list) ->
+                    accumulators[date]?.leanMassKg = list.maxByOrNull { it.time }?.mass?.inKilograms
+                }
             }
         }
 

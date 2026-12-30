@@ -1,3 +1,2 @@
-- Adds Movement Rhythm from Health Connect: smart Active Hours (steps or 5+ min workouts), wake-aware Longest Sit, and a 24-hour rhythm chart in Today and Activity details.
-- Adds Active Hours and Longest Sit to Trends, Compare Any 2, Impacts, and the home-screen widget.
-- Adds a configurable Active Hour step threshold (150–300 steps/hr) in Settings with instant recomputation.
+- Fixes Health Connect multi-source sync for Weight, Body Composition, HRV, Resting HR, and Workouts so a single reading from one app no longer wipes out daily history from another primary scale or wearable while still filtering aggregator echoes.
+- Fixes Weight EWMA trend smoothing to stop carrying forward stale weights past 30 days and re-seed cleanly after long gaps between weigh-ins.

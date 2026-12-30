@@ -77,7 +77,15 @@ object HealthSourceSelector {
     const val PKG_MYFITNESSPAL = "com.myfitnesspal.android"
 
     private const val RANK_UNKNOWN_PRIMARY = 50
+    const val RANK_AGGREGATOR_THRESHOLD = 100
     private const val RANK_BLANK = 200
+
+    /**
+     * Returns true when [packageName] represents a direct/primary source rather than
+     * an aggregator or echo app (MyFitnessPal/Cronometer for weight, Google Fit, Health Connect).
+     */
+    fun isPrimarySource(packageName: String, category: MetricSourceCategory): Boolean =
+        priorityRank(packageName, category) < RANK_AGGREGATOR_THRESHOLD
 
     /**
      * Lower rank = higher priority for [category].
@@ -243,6 +251,48 @@ object HealthSourceSelector {
     }
 
     /**
+     * Groups [items] by date and selects a single source package per date, excluding
+     * aggregator/echo apps (rank >= [RANK_AGGREGATOR_THRESHOLD]) across the whole window
+     * whenever at least one primary source exists.
+     */
+    fun <T> filterPrimaryPerDateSingleSource(
+        items: List<T>,
+        category: MetricSourceCategory,
+        preferredPackage: String?,
+        packageOf: (T) -> String,
+        dateOf: (T) -> LocalDate,
+    ): Map<LocalDate, List<T>> {
+        if (items.isEmpty()) return emptyMap()
+        if (!preferredPackage.isNullOrBlank()) {
+            return items.filter { packageOf(it) == preferredPackage }.groupBy(dateOf)
+        }
+        val hasPrimary = items.any { isPrimarySource(packageOf(it), category) }
+        val eligible = if (hasPrimary) {
+            items.filter { isPrimarySource(packageOf(it), category) }
+        } else {
+            items
+        }
+        val daysByPkg = HashMap<String, MutableSet<LocalDate>>()
+        val countsByPkg = HashMap<String, Int>()
+        for (item in eligible) {
+            val pkg = packageOf(item)
+            daysByPkg.getOrPut(pkg) { HashSet() }.add(dateOf(item))
+            countsByPkg[pkg] = (countsByPkg[pkg] ?: 0) + 1
+        }
+        val dayCounts = daysByPkg.mapValues { it.value.size }
+        return eligible.groupBy(dateOf).mapValues { (_, dayItems) ->
+            val byPkg = dayItems.groupBy(packageOf)
+            val winner = selectSinglePackage(
+                candidates = byPkg.keys,
+                category = category,
+                dayCounts = dayCounts,
+                recordCounts = countsByPkg,
+            )
+            if (winner != null) byPkg[winner].orEmpty() else emptyList()
+        }.filterValues { it.isNotEmpty() }
+    }
+
+    /**
      * Resolves daily averages from per-date, per-package [RunningAverage] buckets
      * without blending values across packages.
      */
@@ -251,6 +301,7 @@ object HealthSourceSelector {
         category: MetricSourceCategory,
         preferredPackage: String?,
         categoryWide: Boolean,
+        excludeAggregatorsWhenPrimaryPresent: Boolean = false,
     ): Map<LocalDate, Double> {
         if (bucketsByDateAndPkg.isEmpty()) return emptyMap()
         if (!preferredPackage.isNullOrBlank()) {
@@ -262,11 +313,16 @@ object HealthSourceSelector {
             return result
         }
 
+        val filterToPrimary = excludeAggregatorsWhenPrimaryPresent && bucketsByDateAndPkg.values.any { byPkg ->
+            byPkg.any { (pkg, acc) -> acc.count > 0 && isPrimarySource(pkg, category) }
+        }
+
         val dayCounts = HashMap<String, Int>()
         val recordCounts = HashMap<String, Int>()
         for ((_, byPkg) in bucketsByDateAndPkg) {
             for ((pkg, acc) in byPkg) {
                 if (acc.count <= 0) continue
+                if (filterToPrimary && !isPrimarySource(pkg, category)) continue
                 dayCounts[pkg] = (dayCounts[pkg] ?: 0) + 1
                 recordCounts[pkg] = (recordCounts[pkg] ?: 0) + acc.count
             }
@@ -287,7 +343,9 @@ object HealthSourceSelector {
             }
         } else {
             for ((date, byPkg) in bucketsByDateAndPkg) {
-                val validPkgs = byPkg.filterValues { it.count > 0 }.keys
+                val validPkgs = byPkg.filter { (pkg, acc) ->
+                    acc.count > 0 && (!filterToPrimary || isPrimarySource(pkg, category))
+                }.keys
                 val winner = selectSinglePackage(
                     candidates = validPkgs,
                     category = category,

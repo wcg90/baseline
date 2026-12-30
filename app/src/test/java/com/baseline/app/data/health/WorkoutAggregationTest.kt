@@ -102,4 +102,27 @@ class WorkoutAggregationTest {
         )
         assertNull(result[day1])
     }
+
+    @Test
+    fun switchingWearables_preservesBothErasWhileExcludingGoogleFitMirrors() {
+        val garminDay = LocalDate.of(2026, 10, 10)
+        val fitbitDay = LocalDate.of(2026, 12, 20)
+        val mirrorOnlyDay = LocalDate.of(2026, 12, 21)
+        val spans = listOf(
+            WorkoutSpan(at(garminDay, 7, 0), at(garminDay, 7, 40), HealthSourceSelector.PKG_GARMIN),
+            WorkoutSpan(at(garminDay, 7, 0), at(garminDay, 7, 40), HealthSourceSelector.PKG_GOOGLE_FIT),
+            WorkoutSpan(at(fitbitDay, 18, 0), at(fitbitDay, 18, 50), HealthSourceSelector.PKG_FITBIT),
+            WorkoutSpan(at(fitbitDay, 18, 0), at(fitbitDay, 18, 50), HealthSourceSelector.PKG_GOOGLE_FIT),
+            WorkoutSpan(at(mirrorOnlyDay, 9, 0), at(mirrorOnlyDay, 9, 30), HealthSourceSelector.PKG_GOOGLE_FIT),
+        )
+        val result = WorkoutAggregationHelper.aggregateByDate(
+            spans = spans,
+            preferredPackage = null,
+            zoneId = zone,
+            cutoffHour = 4,
+        )
+        assertEquals(DailyWorkoutSummary(workoutCount = 1, workoutMinutes = 40), result[garminDay])
+        assertEquals(DailyWorkoutSummary(workoutCount = 1, workoutMinutes = 50), result[fitbitDay])
+        assertNull(result[mirrorOnlyDay])
+    }
 }

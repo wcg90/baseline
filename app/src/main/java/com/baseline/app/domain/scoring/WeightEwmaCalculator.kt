@@ -11,25 +11,36 @@ object WeightEwmaCalculator {
     const val ONE_MINUS_ALPHA = 1.0 - ALPHA
     const val RATE_WINDOW_DAYS = 14L
     const val MIN_RATE_SPAN_DAYS = 7L
+    const val MAX_GAP_DAYS = 30L
 
     /**
      * Computes EWMA weight series from chronological `(date, rawWeightKg)` pairs.
-     * Seeds on the first non-null weight, updates as `0.15 * w + 0.85 * prevEwma`,
-     * and carries forward the latest EWMA on days without a weigh-in.
+     * Seeds on the first non-null weight, re-seeds after a gap longer than [MAX_GAP_DAYS],
+     * updates as `0.15 * w + 0.85 * prevEwma`, and carries forward the latest EWMA on days
+     * without a weigh-in for up to [MAX_GAP_DAYS] days.
      */
     fun computeEwmaSeries(sortedDays: List<Pair<LocalDate, Double?>>): Map<LocalDate, Double> {
         val sorted = sortedDays.sortedBy { it.first }
         val result = LinkedHashMap<LocalDate, Double>(sorted.size)
         var currentEwma: Double? = null
+        var lastWeighInDate: LocalDate? = null
         for ((date, rawWeight) in sorted) {
             if (rawWeight != null && rawWeight.isFinite() && rawWeight > 0.0) {
-                currentEwma = if (currentEwma == null) {
+                val shouldReseed = currentEwma == null ||
+                    lastWeighInDate == null ||
+                    ChronoUnit.DAYS.between(lastWeighInDate, date) > MAX_GAP_DAYS
+                currentEwma = if (shouldReseed) {
                     rawWeight
                 } else {
                     ALPHA * rawWeight + ONE_MINUS_ALPHA * currentEwma
                 }
-            }
-            if (currentEwma != null) {
+                lastWeighInDate = date
+                result[date] = currentEwma
+            } else if (
+                currentEwma != null &&
+                lastWeighInDate != null &&
+                ChronoUnit.DAYS.between(lastWeighInDate, date) <= MAX_GAP_DAYS
+            ) {
                 result[date] = currentEwma
             }
         }
@@ -62,19 +73,46 @@ object WeightEwmaCalculator {
         daysSortedAsc: List<DailyMetricSnapshot>,
         referenceDate: LocalDate? = daysSortedAsc.lastOrNull()?.date,
     ): WeightTrendSummary {
-        val ewmaSeries = computeEwmaSeries(daysSortedAsc.map { it.date to it.weightKg })
+        val sorted = daysSortedAsc.sortedBy { it.date }
         val eligible = if (referenceDate != null) {
-            daysSortedAsc.filter { !it.date.isAfter(referenceDate) }
+            sorted.filter { !it.date.isAfter(referenceDate) }
         } else {
-            daysSortedAsc
+            sorted
         }
-        val latestRawKg = eligible.lastOrNull { it.weightKg != null }?.weightKg
-        val latestEwmaKg = if (referenceDate != null) {
-            ewmaSeries.entries.lastOrNull { !it.key.isAfter(referenceDate) }?.value
+        val effectiveRefDate = referenceDate ?: eligible.lastOrNull()?.date
+        val ewmaSeries = computeEwmaSeries(eligible.map { it.date to it.weightKg })
+        val latestRawEntry = eligible.lastOrNull {
+            val w = it.weightKg
+            w != null && w.isFinite() && w > 0.0
+        }
+        val latestRawKg = latestRawEntry?.weightKg
+        val isFresh = latestRawEntry != null &&
+            effectiveRefDate != null &&
+            ChronoUnit.DAYS.between(latestRawEntry.date, effectiveRefDate) <= MAX_GAP_DAYS
+        val latestEwmaKg = if (isFresh && effectiveRefDate != null) {
+            ewmaSeries.entries.lastOrNull { !it.key.isAfter(effectiveRefDate) }?.value
         } else {
-            ewmaSeries.values.lastOrNull()
+            null
         }
-        val weeklyRateKg = computeWeeklyRateKg(ewmaSeries, referenceDate)
+        var activeSegmentStartDate: LocalDate? = null
+        var prevWeighInDate: LocalDate? = null
+        for (day in eligible) {
+            val w = day.weightKg
+            if (w != null && w.isFinite() && w > 0.0) {
+                if (prevWeighInDate == null || ChronoUnit.DAYS.between(prevWeighInDate, day.date) > MAX_GAP_DAYS) {
+                    activeSegmentStartDate = day.date
+                }
+                prevWeighInDate = day.date
+            }
+        }
+        val weeklyRateKg = if (isFresh && activeSegmentStartDate != null && effectiveRefDate != null) {
+            computeWeeklyRateKg(
+                ewmaSeries.filterKeys { !it.isBefore(activeSegmentStartDate) },
+                effectiveRefDate,
+            )
+        } else {
+            null
+        }
         val weeklyRateLbs = weeklyRateKg?.let { UnitConverter.kgToLbs(it) }
         val latestBodyFatPct = eligible.lastOrNull { it.bodyFatPct != null }?.bodyFatPct
         val latestLeanMassKg = eligible.lastOrNull { it.leanMassKg != null }?.leanMassKg
