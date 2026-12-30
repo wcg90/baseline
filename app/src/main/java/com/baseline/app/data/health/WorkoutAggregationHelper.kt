@@ -60,6 +60,46 @@ object WorkoutAggregationHelper {
     }
 
     /**
+     * Applies single-source selection, merges overlapping intervals across the whole range,
+     * and maps each logical date to the merged intervals that overlap that logical day window.
+     */
+    fun mergedIntervalsByDate(
+        spans: List<WorkoutSpan>,
+        preferredPackage: String?,
+        zoneId: ZoneId,
+        cutoffHour: Int,
+    ): Map<LocalDate, List<MergedWorkoutInterval>> {
+        val valid = spans.filter { it.endTime.isAfter(it.startTime) }
+        if (valid.isEmpty()) return emptyMap()
+
+        val selected = HealthSourceSelector.filterCategorySingleSource(
+            items = valid,
+            category = MetricSourceCategory.WORKOUTS,
+            preferredPackage = preferredPackage,
+            packageOf = { it.packageName },
+            dateOf = { LogicalClock.logicalDate(it.startTime, zoneId, cutoffHour) },
+        )
+        if (selected.isEmpty()) return emptyMap()
+
+        val merged = mergeOverlappingIntervals(selected)
+        val byDate = LinkedHashMap<LocalDate, MutableList<MergedWorkoutInterval>>()
+        for (interval in merged) {
+            val startDate = LogicalClock.logicalDate(interval.startTime, zoneId, cutoffHour)
+            val endDate = LogicalClock.logicalDate(
+                interval.endTime.minusMillis(1),
+                zoneId,
+                cutoffHour,
+            )
+            var cursor = startDate
+            while (!cursor.isAfter(endDate)) {
+                byDate.getOrPut(cursor) { mutableListOf() }.add(interval)
+                cursor = cursor.plusDays(1)
+            }
+        }
+        return byDate
+    }
+
+    /**
      * Applies single-source selection (explicit [preferredPackage] or deterministic fallback),
      * merges overlapping intervals across the whole range, and aggregates per logical date.
      */

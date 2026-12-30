@@ -107,6 +107,7 @@ class BaselineBackupRepository(
             val parsed = BaselineBackupCodec.decode(jsonText)
             parsed.settings.sleepTargetMinutes?.let { preferencesRepository.setSleepTargetMinutes(it) }
             parsed.settings.dayCutoffHour?.let { preferencesRepository.setDayCutoffHour(it) }
+            parsed.settings.activeHourStepThreshold?.let { preferencesRepository.setActiveHourStepThreshold(it) }
             parsed.settings.weightUnit?.let { preferencesRepository.setWeightUnit(it) }
             parsed.settings.backfillDays?.let { preferencesRepository.setBackfillDays(it) }
             parsed.settings.sourcePriorities?.let { preferencesRepository.replaceSourcePriorities(it) }

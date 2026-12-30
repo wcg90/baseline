@@ -272,4 +272,33 @@ class TodayDetailCalculatorTest {
         assertEquals(100.0, bundle.nutrition.avg7dCaffeine!!, 1e-6)
         assertEquals(2, bundle.nutrition.recent7Days.size)
     }
+
+    @Test
+    fun activity_flagsHighOutputDayWithLongSedentaryStretch() {
+        val today = DailyMetricSnapshot(
+            dateIso = refDate.toString(),
+            steps = 10_500L,
+            workoutMinutes = 45,
+            activeHours = 5,
+            longestSedentaryMinutes = 240,
+            hourlyStepsCsv = "0,0,0,0,0,0,0,0,300,5000,0,0,0,0,0,0,300,400,300,0,0,0,0,0",
+            hourlyWorkoutMask = 1 shl 9,
+        )
+        val bundle = TodayDetailCalculator.build(
+            todayMetric = today,
+            sortedDays = listOf(today),
+            prior60Days = emptyList(),
+            referenceDate = refDate,
+            sleepTargetMinutes = 450,
+            sleepDebt = SleepDebtCalculator.compute(listOf(today), 450, zone),
+            weightSummary = WeightEwmaCalculator.summarize(listOf(today), refDate),
+            bpSummary = ScoringEngine.summarizeBloodPressure(listOf(today), refDate),
+            healthMonitor = emptyList(),
+            activeHourStepThreshold = 250,
+        )
+        assertEquals(5, bundle.activity.activeHoursToday)
+        assertEquals(240, bundle.activity.longestSedentaryMinutesToday)
+        assertNotNull(bundle.activity.hourlyStepsToday)
+        assertTrue(bundle.activity.takeaway.contains("4h"))
+    }
 }

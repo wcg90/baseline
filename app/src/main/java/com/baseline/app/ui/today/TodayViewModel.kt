@@ -7,6 +7,7 @@ import com.baseline.app.data.bridge.ExternalBridgeHealth
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.health.HealthConnectStatus
+import com.baseline.app.data.health.MovementRhythmHelper
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.LogicalClock
@@ -39,6 +40,7 @@ data class TodayUiState(
     val earliestDate: LocalDate? = null,
     val isViewingToday: Boolean = true,
     val weightUnit: WeightUnit = WeightUnit.LBS,
+    val activeHourStepThreshold: Int = MovementRhythmHelper.DEFAULT_ACTIVE_HOUR_STEPS,
     val strainTarget: StrainTargetBand? = null,
     val showNutritionCard: Boolean = false,
     val allDaysForReport: List<DailyMetricSnapshot> = emptyList(),
@@ -135,6 +137,7 @@ class TodayViewModel(
             bpSummary = bpSummary,
             healthMonitor = monitor,
             weightUnit = prefs.weightUnit,
+            activeHourStepThreshold = prefs.activeHourStepThreshold,
         )
 
         TodayUiState(
@@ -143,6 +146,7 @@ class TodayViewModel(
             earliestDate = earliestDate,
             isViewingToday = isViewingToday,
             weightUnit = prefs.weightUnit,
+            activeHourStepThreshold = prefs.activeHourStepThreshold,
             strainTarget = ScoringEngine.computeStrainTarget(todayMetric?.recoveryScore),
             showNutritionCard = showNutrition,
             allDaysForReport = sorted,

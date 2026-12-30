@@ -31,6 +31,7 @@ import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
+import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -212,6 +213,8 @@ class HealthConnectManager(private val context: Context) {
         }.toList()
 
         val accumulators = days.associateWith { MutableDayAccumulator(it) }
+        var halfHourStepsByDate: Map<LocalDate, IntArray> = emptyMap()
+        var mergedWorkoutsByDate: Map<LocalDate, List<MergedWorkoutInterval>> = emptyMap()
 
         // 1. Sleep (widen readStart by 12h, group by wake date, aggregate over full session bounds)
         if (PERM_SLEEP in granted) {
@@ -348,6 +351,14 @@ class HealthConnectManager(private val context: Context) {
                 }
                 if (anyOk) syncedPermissions.add(PERM_STEPS)
             }
+            halfHourStepsByDate = readHalfHourStepsByDate(
+                client = client,
+                startDate = startDate,
+                endDate = endDate,
+                cutoffHour = cutoffHour,
+                zoneId = zoneId,
+                stepsOriginFilter = stepsOriginFilter,
+            )
         }
 
         // 3. Active Calories Burned (batched aggregateGroupByPeriod with LocalDateTime, fallback to per-day)
@@ -423,6 +434,37 @@ class HealthConnectManager(private val context: Context) {
                     acc.workoutCount = summary.workoutCount
                     acc.workoutMinutes = summary.workoutMinutes
                 }
+                mergedWorkoutsByDate = WorkoutAggregationHelper.mergedIntervalsByDate(
+                    spans = spans,
+                    preferredPackage = preferredWorkouts,
+                    zoneId = zoneId,
+                    cutoffHour = cutoffHour,
+                )
+            }
+        }
+
+        // 4b. Movement Rhythm (derived from 30-min step buckets + merged workouts + wake time)
+        if (halfHourStepsByDate.isNotEmpty() || mergedWorkoutsByDate.isNotEmpty()) {
+            val nowInstant = Instant.ofEpochMilli(nowEpochMs)
+            for (date in days) {
+                val stepSlots = halfHourStepsByDate[date]
+                val workouts = mergedWorkoutsByDate[date].orEmpty()
+                if (stepSlots == null && workouts.isEmpty()) continue
+                val acc = accumulators[date] ?: continue
+                val summary = MovementRhythmHelper.summarizeDay(
+                    date = date,
+                    halfHourSteps48 = stepSlots ?: IntArray(MovementRhythmHelper.SLOTS_PER_DAY),
+                    workoutIntervals = workouts,
+                    sleepEndEpochMs = acc.sleepEndEpochMs,
+                    nowInstant = nowInstant,
+                    zoneId = zoneId,
+                    cutoffHour = cutoffHour,
+                    activeHourStepThreshold = prefs.activeHourStepThreshold,
+                ) ?: continue
+                acc.activeHours = summary.activeHours
+                acc.longestSedentaryMinutes = summary.longestSedentaryMinutes
+                acc.hourlyStepsCsv = MovementRhythmHelper.encodeHourlyStepsCsv(summary.hourlySteps)
+                acc.hourlyWorkoutMask = summary.hourlyWorkoutMask
             }
         }
 
@@ -733,6 +775,49 @@ class HealthConnectManager(private val context: Context) {
         )
     }
 
+    private suspend fun readHalfHourStepsByDate(
+        client: HealthConnectClient,
+        startDate: LocalDate,
+        endDate: LocalDate,
+        cutoffHour: Int,
+        zoneId: ZoneId,
+        stepsOriginFilter: Set<DataOrigin>,
+    ): Map<LocalDate, IntArray> {
+        val byDate = HashMap<LocalDate, IntArray>()
+        var chunkStart = startDate
+        while (!chunkStart.isAfter(endDate)) {
+            val candidateEnd = chunkStart.plusDays((HALF_HOUR_CHUNK_DAYS - 1).toLong())
+            val chunkEnd = if (candidateEnd.isAfter(endDate)) endDate else candidateEnd
+            val windowStart = LogicalClock.logicalDayWindow(chunkStart, zoneId, cutoffHour).first
+            val windowEnd = LogicalClock.logicalDayWindow(chunkEnd, zoneId, cutoffHour).second
+            runCatching {
+                val results = client.aggregateGroupByDuration(
+                    AggregateGroupByDurationRequest(
+                        metrics = setOf(StepsRecord.COUNT_TOTAL),
+                        timeRangeFilter = TimeRangeFilter.between(windowStart, windowEnd),
+                        timeRangeSlicer = Duration.ofMinutes(30),
+                        dataOriginFilter = stepsOriginFilter,
+                    ),
+                )
+                for (bucket in results) {
+                    val steps = bucket.result[StepsRecord.COUNT_TOTAL] ?: continue
+                    if (steps <= 0L) continue
+                    val zoned = bucket.startTime.atZone(zoneId)
+                    val logicalDate = LogicalClock.logicalDate(zoned.toLocalDateTime(), cutoffHour)
+                    if (logicalDate.isBefore(startDate) || logicalDate.isAfter(endDate)) continue
+                    val slot = (zoned.hour * 2 + (zoned.minute / 30))
+                        .coerceIn(0, MovementRhythmHelper.SLOTS_PER_DAY - 1)
+                    val arr = byDate.getOrPut(logicalDate) {
+                        IntArray(MovementRhythmHelper.SLOTS_PER_DAY)
+                    }
+                    arr[slot] += steps.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                }
+            }
+            chunkStart = chunkEnd.plusDays(1)
+        }
+        return byDate
+    }
+
     private fun originFilter(preferredPackage: String?): Set<DataOrigin> {
         return if (preferredPackage.isNullOrBlank()) emptySet() else setOf(DataOrigin(preferredPackage))
     }
@@ -879,6 +964,10 @@ class HealthConnectManager(private val context: Context) {
         var sleepAwakeMinutes: Int? = null
         var sleepEfficiencyPct: Double? = null
         var steps: Long? = null
+        var activeHours: Int? = null
+        var longestSedentaryMinutes: Int? = null
+        var hourlyStepsCsv: String? = null
+        var hourlyWorkoutMask: Int? = null
         var activeCaloriesKcal: Double? = null
         var workoutMinutes: Int? = null
         var workoutCount: Int? = null
@@ -914,6 +1003,10 @@ class HealthConnectManager(private val context: Context) {
             sleepAwakeMinutes = sleepAwakeMinutes,
             sleepEfficiencyPct = sleepEfficiencyPct,
             steps = steps,
+            activeHours = activeHours,
+            longestSedentaryMinutes = longestSedentaryMinutes,
+            hourlyStepsCsv = hourlyStepsCsv,
+            hourlyWorkoutMask = hourlyWorkoutMask,
             activeCaloriesKcal = activeCaloriesKcal,
             workoutMinutes = workoutMinutes,
             workoutCount = workoutCount,
@@ -947,6 +1040,7 @@ class HealthConnectManager(private val context: Context) {
             sleepDeepMinutes != null ||
             sleepLightMinutes != null ||
             steps != null ||
+            activeHours != null ||
             activeCaloriesKcal != null ||
             workoutMinutes != null ||
             workoutCount != null ||
@@ -974,6 +1068,7 @@ class HealthConnectManager(private val context: Context) {
         private const val PAGE_SIZE = 1000
         private const val MAX_PAGES = 1000
         private const val STEPS_DISCOVERY_MAX_PAGES = 20
+        private const val HALF_HOUR_CHUNK_DAYS = 7
 
         val PERM_HRV: String = HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class)
         val PERM_RESTING_HR: String = HealthPermission.getReadPermission(RestingHeartRateRecord::class)

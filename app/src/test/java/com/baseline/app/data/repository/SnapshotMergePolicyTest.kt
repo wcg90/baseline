@@ -81,4 +81,37 @@ class SnapshotMergePolicyTest {
         assertNotNull(mergedRead)
         assertEquals(15.1, mergedRead!!.respiratoryRateBpm!!, 0.001)
     }
+
+    @Test
+    fun movementRhythmFieldsFollowStepsAndExerciseSyncOwnership() {
+        val existing = DailyMetricSnapshot(
+            dateIso = "2026-12-27",
+            steps = 7000L,
+            activeHours = 8,
+            longestSedentaryMinutes = 120,
+            hourlyStepsCsv = "0,0,0,0,0,0,0,0,300,300,0,0,0,0,0,0,0,0,0,0,0,0,0,0",
+            hourlyWorkoutMask = 1 shl 18,
+        )
+        // Neither steps nor exercise synced -> all rhythm fields preserved
+        val preserved = SnapshotMergePolicy.mergeForSyncedWindow(
+            existing = existing,
+            incoming = DailyMetricSnapshot(dateIso = "2026-12-27"),
+            syncedPermissions = emptySet(),
+            dateIso = "2026-12-27",
+            nowEpochMs = 5000L,
+        )!!
+        assertEquals(8, preserved.activeHours)
+        assertEquals(120, preserved.longestSedentaryMinutes)
+        assertEquals(1 shl 18, preserved.hourlyWorkoutMask)
+
+        // Steps synced with nulls -> step-owned rhythm fields cleared
+        val cleared = SnapshotMergePolicy.mergeForSyncedWindow(
+            existing = existing,
+            incoming = DailyMetricSnapshot(dateIso = "2026-12-27"),
+            syncedPermissions = setOf(HealthConnectManager.PERM_STEPS),
+            dateIso = "2026-12-27",
+            nowEpochMs = 5000L,
+        )
+        assertNull(cleared)
+    }
 }

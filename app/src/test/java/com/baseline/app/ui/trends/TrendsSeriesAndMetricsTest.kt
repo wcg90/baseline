@@ -85,5 +85,18 @@ class TrendsSeriesAndMetricsTest {
         assertEquals("0 g", CompareMetric.PROTEIN_G.formatValue(0.0, WeightUnit.LBS))
         assertEquals("120 mg", CompareMetric.CAFFEINE_MG.formatValue(120.0, WeightUnit.LBS))
         assertEquals("0", CompareMetric.STEPS.formatValue(0.0, WeightUnit.LBS))
+        assertEquals("8 hrs", CompareMetric.ACTIVE_HOURS.formatValue(8.0, WeightUnit.LBS))
+        assertEquals("2.5h", CompareMetric.LONGEST_SEDENTARY_HRS.formatValue(2.5, WeightUnit.LBS))
+    }
+
+    @Test
+    fun compareMetricExtract_movementRhythmMetrics() {
+        val day = DailyMetricSnapshot(
+            dateIso = "2026-10-07",
+            activeHours = 9,
+            longestSedentaryMinutes = 150,
+        )
+        assertEquals(9.0, CompareMetric.ACTIVE_HOURS.extract(day, WeightUnit.LBS, emptyMap(), emptyMap())!!, 1e-6)
+        assertEquals(2.5, CompareMetric.LONGEST_SEDENTARY_HRS.extract(day, WeightUnit.LBS, emptyMap(), emptyMap())!!, 1e-6)
     }
 }

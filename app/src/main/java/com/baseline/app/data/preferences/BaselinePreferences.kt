@@ -1,5 +1,6 @@
 package com.baseline.app.data.preferences
 
+import com.baseline.app.data.health.MovementRhythmHelper
 import com.baseline.app.domain.LogicalClock
 import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.SleepDebtCalculator
@@ -30,6 +31,7 @@ data class BaselinePreferences(
     val discoveredSources: Map<MetricSourceCategory, Set<String>> = emptyMap(),
     val sleepTargetMinutes: Int = SleepDebtCalculator.DEFAULT_TARGET_MINUTES,
     val dayCutoffHour: Int = LogicalClock.DEFAULT_CUTOFF_HOUR,
+    val activeHourStepThreshold: Int = MovementRhythmHelper.DEFAULT_ACTIVE_HOUR_STEPS,
     val weightUnit: WeightUnit = WeightUnit.LBS,
     val backfillDays: Int = DEFAULT_BACKFILL_DAYS,
     val initialBackfillCompleted: Boolean = false,

@@ -566,4 +566,29 @@ class ImpactsCalculatorTest {
         assertEquals(1, meditate.completedBucket.sampleCount)
         assertEquals(2, meditate.notCompletedBucket.sampleCount)
     }
+
+    @Test
+    fun movementRhythm_comparesSteadyActiveHoursDaysAgainstFewerOnNextDay() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = (0..10).map { i ->
+            val steady = i in 5..9
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                activeHours = if (steady) 10 else 4,
+                recoveryScore = if (i in 1..5) 55.0 else 78.0,
+                hrvRmssdMs = if (i in 1..5) 48.0 else 65.0,
+                restingHrBpm = if (i in 1..5) 59.0 else 53.0,
+                sleepMinutes = if (i in 1..5) 410 else 460,
+            )
+        }
+        val group = ImpactsCalculator.analyze(days, zone)
+            .first { it.category == ImpactCategory.MOVEMENT_RHYTHM }
+        val low = group.buckets.first { it.id == "rhythm_low" }
+        val steady = group.buckets.first { it.id == "rhythm_steady" }
+        assertTrue(low.isReady)
+        assertTrue(steady.isReady)
+        assertEquals(5, low.sampleCount)
+        assertEquals(5, steady.sampleCount)
+        assertEquals(23.0, steady.deltaRecovery!!, 0.01)
+    }
 }

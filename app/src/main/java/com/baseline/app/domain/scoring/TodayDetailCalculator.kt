@@ -1,5 +1,6 @@
 package com.baseline.app.domain.scoring
 
+import com.baseline.app.data.health.MovementRhythmHelper
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.ActivityDetail
 import com.baseline.app.domain.model.BloodPressureDetail
@@ -40,6 +41,7 @@ object TodayDetailCalculator {
         bpSummary: BloodPressureSummary?,
         healthMonitor: List<HealthMonitorItem>,
         weightUnit: WeightUnit = WeightUnit.LBS,
+        activeHourStepThreshold: Int = MovementRhythmHelper.DEFAULT_ACTIVE_HOUR_STEPS,
     ): TodayDetailBundle {
         val eligibleDesc = sortedDays
             .filter { !it.date.isAfter(referenceDate) }
@@ -88,6 +90,7 @@ object TodayDetailCalculator {
                 today = todayMetric,
                 prior60 = prior60Days,
                 last7Desc = last7Desc,
+                activeHourStepThreshold = activeHourStepThreshold,
             ),
             nutrition = buildNutrition(
                 today = todayMetric,
@@ -586,14 +589,21 @@ object TodayDetailCalculator {
         today: DailyMetricSnapshot?,
         prior60: List<DailyMetricSnapshot>,
         last7Desc: List<DailyMetricSnapshot>,
+        activeHourStepThreshold: Int,
     ): ActivityDetail {
         val steps7 = last7Desc.mapNotNull { it.steps }
         val workouts7 = last7Desc.mapNotNull { it.workoutMinutes }
         val activeCal7 = last7Desc.mapNotNull { it.activeCaloriesKcal }
+        val activeHours7 = last7Desc.mapNotNull { it.activeHours }
+        val activeHours60 = prior60.mapNotNull { it.activeHours }
+        val longestSit7 = last7Desc.mapNotNull { it.longestSedentaryMinutes }
 
         val avg7Steps = steps7.takeIf { it.isNotEmpty() }?.average()?.roundToLong()
         val avg7Workouts = workouts7.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
         val avg7ActiveCal = activeCal7.takeIf { it.isNotEmpty() }?.average()
+        val avg7ActiveHours = activeHours7.takeIf { it.isNotEmpty() }?.average()
+        val avg60ActiveHours = activeHours60.takeIf { it.isNotEmpty() }?.average()
+        val avg7LongestSit = longestSit7.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
 
         val p90Steps = RollingStats.computeBaseline(prior60.mapNotNull { it.steps?.toDouble() })
             ?.percentile90?.roundToLong()
@@ -603,7 +613,9 @@ object TodayDetailCalculator {
             ?.percentile90
 
         val todaySteps = today?.steps
-        val takeaway = when {
+        val todayActiveHours = today?.activeHours
+        val todayLongestSit = today?.longestSedentaryMinutes
+        val baseTakeaway = when {
             todaySteps == null && avg7Steps == null ->
                 "No steps or workout records synced yet. Activity totals will appear here as Health Connect updates."
             todaySteps != null && avg7Steps != null && avg7Steps > 0L -> {
@@ -619,6 +631,14 @@ object TodayDetailCalculator {
             else ->
                 "Averaging ${UnitConverter.formatNumber(avg7Steps ?: 0L)} steps per day across recent logs."
         }
+        val takeaway = when {
+            todayLongestSit != null && todayLongestSit >= 180 &&
+                ((today?.workoutMinutes ?: 0) >= 20 || (todaySteps ?: 0L) >= 8_000L) ->
+                "$baseTakeaway Despite solid total output, your longest sitting stretch reached ${UnitConverter.formatDurationMinutes(todayLongestSit)}."
+            todayActiveHours != null && avg60ActiveHours != null && todayActiveHours >= avg60ActiveHours + 1.5 ->
+                "$baseTakeaway Steady movement across $todayActiveHours active hours (above your ${String.format(Locale.US, "%.1f", avg60ActiveHours)} hr baseline)."
+            else -> baseTakeaway
+        }
 
         return ActivityDetail(
             today = today,
@@ -629,6 +649,14 @@ object TodayDetailCalculator {
             p90WorkoutMinutes60d = p90Workouts,
             avg7dActiveCaloriesKcal = avg7ActiveCal,
             p90ActiveCalories60d = p90ActiveCal,
+            activeHoursToday = todayActiveHours,
+            avg7dActiveHours = avg7ActiveHours,
+            avg60dActiveHours = avg60ActiveHours,
+            longestSedentaryMinutesToday = todayLongestSit,
+            avg7dLongestSedentaryMinutes = avg7LongestSit,
+            hourlyStepsToday = MovementRhythmHelper.decodeHourlyStepsCsv(today?.hourlyStepsCsv),
+            hourlyWorkoutMaskToday = today?.hourlyWorkoutMask ?: 0,
+            activeHourStepThreshold = MovementRhythmHelper.sanitizeThreshold(activeHourStepThreshold),
             nutritionCaloriesToday = today?.nutritionCaloriesKcal?.takeIf { it > 0.0 },
             alcoholDrinksToday = today?.alcoholDrinks?.takeIf { it > 0.0 },
             recent7Days = last7Desc,

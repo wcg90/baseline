@@ -12,6 +12,7 @@ import java.time.LocalDate
 data class ParsedBackupSettings(
     val sleepTargetMinutes: Int? = null,
     val dayCutoffHour: Int? = null,
+    val activeHourStepThreshold: Int? = null,
     val weightUnit: WeightUnit? = null,
     val backfillDays: Int? = null,
     val sourcePriorities: Map<MetricSourceCategory, String>? = null,
@@ -49,6 +50,7 @@ object BaselineBackupCodec {
                 JSONObject().apply {
                     put("sleepTargetMinutes", prefs.sleepTargetMinutes)
                     put("dayCutoffHour", prefs.dayCutoffHour)
+                    put("activeHourStepThreshold", prefs.activeHourStepThreshold)
                     put("weightUnit", prefs.weightUnit.name)
                     put("backfillDays", prefs.backfillDays)
                     val prioritiesObj = JSONObject()
@@ -137,6 +139,7 @@ object BaselineBackupCodec {
         val settings = ParsedBackupSettings(
             sleepTargetMinutes = settingsObj.optNullableInt("sleepTargetMinutes"),
             dayCutoffHour = settingsObj.optNullableInt("dayCutoffHour"),
+            activeHourStepThreshold = settingsObj.optNullableInt("activeHourStepThreshold"),
             weightUnit = settingsObj?.optString("weightUnit", "")
                 ?.takeIf { it.isNotBlank() }
                 ?.let { raw -> runCatching { WeightUnit.valueOf(raw) }.getOrNull() },
@@ -179,6 +182,10 @@ object BaselineBackupCodec {
         putOptInt("sleepAwakeMinutes", d.sleepAwakeMinutes)
         putOptDouble("sleepEfficiencyPct", d.sleepEfficiencyPct)
         putOptLong("steps", d.steps)
+        putOptInt("activeHours", d.activeHours)
+        putOptInt("longestSedentaryMinutes", d.longestSedentaryMinutes)
+        if (!d.hourlyStepsCsv.isNullOrBlank()) put("hourlyStepsCsv", d.hourlyStepsCsv)
+        putOptInt("hourlyWorkoutMask", d.hourlyWorkoutMask)
         putOptDouble("activeCaloriesKcal", d.activeCaloriesKcal)
         putOptInt("workoutMinutes", d.workoutMinutes)
         putOptInt("workoutCount", d.workoutCount)
@@ -219,6 +226,10 @@ object BaselineBackupCodec {
         sleepAwakeMinutes = obj.optNullableInt("sleepAwakeMinutes"),
         sleepEfficiencyPct = obj.optNullableDouble("sleepEfficiencyPct"),
         steps = obj.optNullableLong("steps"),
+        activeHours = obj.optNullableInt("activeHours"),
+        longestSedentaryMinutes = obj.optNullableInt("longestSedentaryMinutes"),
+        hourlyStepsCsv = obj.optNullableString("hourlyStepsCsv"),
+        hourlyWorkoutMask = obj.optNullableInt("hourlyWorkoutMask"),
         activeCaloriesKcal = obj.optNullableDouble("activeCaloriesKcal"),
         workoutMinutes = obj.optNullableInt("workoutMinutes"),
         workoutCount = obj.optNullableInt("workoutCount"),
@@ -272,5 +283,10 @@ object BaselineBackupCodec {
     private fun JSONObject?.optNullableLong(key: String): Long? {
         if (this == null || !has(key) || isNull(key)) return null
         return runCatching { getLong(key) }.getOrNull()
+    }
+
+    private fun JSONObject?.optNullableString(key: String): String? {
+        if (this == null || !has(key) || isNull(key)) return null
+        return optString(key, "").takeIf { it.isNotBlank() }
     }
 }

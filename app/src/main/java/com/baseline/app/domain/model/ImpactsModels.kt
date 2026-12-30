@@ -24,6 +24,10 @@ enum class ImpactCategory(val title: String, val subtitle: String) {
         title = "Activity & Strain",
         subtitle = "Day D activity vs. Day D+1 recovery & sleep",
     ),
+    MOVEMENT_RHYTHM(
+        title = "Movement Rhythm",
+        subtitle = "Steady movement (≥ 8 active hrs) vs. fewer → Day D+1 recovery & sleep",
+    ),
     HIGH_STRAIN(
         title = "High Strain",
         subtitle = "Day D strain ≥ 65 vs. Day D+1 recovery & sleep",

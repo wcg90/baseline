@@ -374,8 +374,13 @@ internal fun DashboardActivityCard(
                 fontWeight = FontWeight.Bold,
             ),
         )
+        val activitySubtitle = if (snapshot.activeHoursDisplay.isNotBlank()) {
+            "${snapshot.activeHoursDisplay} · ${snapshot.workoutSummaryDisplay}"
+        } else {
+            snapshot.workoutSummaryDisplay
+        }
         Text(
-            text = snapshot.workoutSummaryDisplay,
+            text = activitySubtitle,
             maxLines = 1,
             modifier = GlanceModifier.padding(top = 1.dp),
             style = TextStyle(

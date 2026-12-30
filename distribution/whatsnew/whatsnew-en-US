@@ -1,2 +1,3 @@
-- Tightens Impacts "Sober days only" filtering so missing/untracked days are excluded consistently across mood and sleep analyses.
-- Restores the Alcohol Tracking Start preference cleanly to Auto mode from JSON backups while keeping legacy backup compatibility.
+- Adds Movement Rhythm from Health Connect: smart Active Hours (steps or 5+ min workouts), wake-aware Longest Sit, and a 24-hour rhythm chart in Today and Activity details.
+- Adds Active Hours and Longest Sit to Trends, Compare Any 2, Impacts, and the home-screen widget.
+- Adds a configurable Active Hour step threshold (150–300 steps/hr) in Settings with instant recomputation.

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.baseline.app.data.health.MovementRhythmHelper
 import com.baseline.app.domain.LogicalClock
 import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.SleepDebtCalculator
@@ -47,6 +48,9 @@ class BaselinePreferencesRepository(private val context: Context) {
                 ?: SleepDebtCalculator.DEFAULT_TARGET_MINUTES,
             dayCutoffHour = prefs[KEY_DAY_CUTOFF_HOUR]
                 ?: LogicalClock.DEFAULT_CUTOFF_HOUR,
+            activeHourStepThreshold = MovementRhythmHelper.sanitizeThreshold(
+                prefs[KEY_ACTIVE_HOUR_STEP_THRESHOLD],
+            ),
             weightUnit = prefs[KEY_WEIGHT_UNIT]?.let { raw ->
                 runCatching { WeightUnit.valueOf(raw) }.getOrNull()
             } ?: WeightUnit.LBS,
@@ -127,6 +131,12 @@ class BaselinePreferencesRepository(private val context: Context) {
     suspend fun setDayCutoffHour(hour: Int) {
         context.baselineDataStore.edit { prefs ->
             prefs[KEY_DAY_CUTOFF_HOUR] = hour.coerceIn(0, 10)
+        }
+    }
+
+    suspend fun setActiveHourStepThreshold(threshold: Int) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_HOUR_STEP_THRESHOLD] = MovementRhythmHelper.sanitizeThreshold(threshold)
         }
     }
 
@@ -295,6 +305,7 @@ class BaselinePreferencesRepository(private val context: Context) {
     companion object {
         private val KEY_SLEEP_TARGET_MINUTES = intPreferencesKey("sleep_target_minutes")
         private val KEY_DAY_CUTOFF_HOUR = intPreferencesKey("day_cutoff_hour")
+        private val KEY_ACTIVE_HOUR_STEP_THRESHOLD = intPreferencesKey("active_hour_step_threshold")
         private val KEY_INITIAL_BACKFILL_COMPLETED = booleanPreferencesKey("initial_backfill_completed")
         private val KEY_LAST_SYNC_EPOCH_MS = longPreferencesKey("last_sync_epoch_ms")
         private val KEY_MORNING_BRIEF_ENABLED = booleanPreferencesKey("morning_brief_enabled")

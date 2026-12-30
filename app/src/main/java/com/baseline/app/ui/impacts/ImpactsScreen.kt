@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DirectionsRun
+import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Coffee
@@ -590,6 +591,7 @@ private fun ImpactGroupCard(
     val icon = when (group.category) {
         ImpactCategory.ALCOHOL -> Icons.Outlined.LocalBar
         ImpactCategory.ACTIVITY -> Icons.AutoMirrored.Outlined.DirectionsRun
+        ImpactCategory.MOVEMENT_RHYTHM -> Icons.AutoMirrored.Outlined.DirectionsWalk
         ImpactCategory.HIGH_STRAIN -> Icons.Outlined.LocalFireDepartment
         ImpactCategory.SLEEP_DURATION -> Icons.Outlined.Bedtime
         ImpactCategory.SLEEP_TIMING -> Icons.Outlined.Bedtime

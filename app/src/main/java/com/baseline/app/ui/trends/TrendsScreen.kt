@@ -664,6 +664,7 @@ private fun StrainActivityChartCard(
             StrainChartMode.STRAIN -> d.strainScore
             StrainChartMode.STEPS -> d.steps?.toDouble()
             StrainChartMode.CALORIES -> d.activeCaloriesKcal
+            StrainChartMode.ACTIVE_HOURS -> d.activeHours?.toDouble()
         }
     }
     val nonNull = values.filterNotNull()
@@ -672,6 +673,7 @@ private fun StrainActivityChartCard(
         StrainChartMode.STRAIN -> 100.0
         StrainChartMode.STEPS -> maxOf(10_000.0, (nonNull.maxOrNull() ?: 10_000.0) * 1.1)
         StrainChartMode.CALORIES -> maxOf(500.0, (nonNull.maxOrNull() ?: 500.0) * 1.1)
+        StrainChartMode.ACTIVE_HOURS -> maxOf(12.0, (nonNull.maxOrNull() ?: 12.0) * 1.15)
     }
 
     ElevatedCard(
@@ -690,6 +692,7 @@ private fun StrainActivityChartCard(
                         StrainChartMode.STRAIN -> "Avg ${avg.roundToInt()}$countNote"
                         StrainChartMode.STEPS -> "Avg ${UnitConverter.formatNumber(avg.toLong())} steps$countNote"
                         StrainChartMode.CALORIES -> "Avg ${avg.roundToInt()} kcal$countNote"
+                        StrainChartMode.ACTIVE_HOURS -> String.format(Locale.US, "Avg %.1f hrs%s", avg, countNote)
                     }
                 } ?: "No data in window"
                 Text(
@@ -722,6 +725,7 @@ private fun StrainActivityChartCard(
                         v == null -> "No data"
                         mode == StrainChartMode.STRAIN -> "Strain ${v.roundToInt()}"
                         mode == StrainChartMode.STEPS -> "${UnitConverter.formatNumber(v.toLong())} steps"
+                        mode == StrainChartMode.ACTIVE_HOURS -> "${v.roundToInt()} active hrs"
                         else -> "${v.roundToInt()} kcal"
                     }
                     "${d.date.format(axisDateFmt)} · $vText"

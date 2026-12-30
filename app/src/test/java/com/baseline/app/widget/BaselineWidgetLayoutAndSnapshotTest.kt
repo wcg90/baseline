@@ -44,6 +44,7 @@ class BaselineWidgetLayoutAndSnapshotTest {
                     sleepAwakeMinutes = 20 + (i % 3) * 5,
                     sleepEfficiencyPct = 90.0 + offset,
                     steps = 8200L + offset * 900L,
+                    activeHours = 8 + offset,
                     activeCaloriesKcal = 520.0 + offset * 40.0,
                     workoutMinutes = 35 + offset * 10,
                     workoutCount = if (offset >= 0) 1 else 0,
@@ -285,5 +286,12 @@ class BaselineWidgetLayoutAndSnapshotTest {
         assertEquals(2, partial.size)
         val partialSum = partial.sumOf { it.fraction.toDouble() }
         assertTrue(abs(partialSum - 1.0) < 0.001)
+    }
+
+    @Test
+    fun snapshotBuilder_populatesActiveHoursDisplay() {
+        val series = makeSeries(10)
+        val snap = BaselineWidgetSnapshotBuilder.build(series, BaselinePreferences(), refNow, zone)
+        assertEquals("${series.last().activeHours} active hrs", snap.activeHoursDisplay)
     }
 }

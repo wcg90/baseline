@@ -39,6 +39,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -59,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -76,6 +78,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.bridge.ExternalBridgeHealth
 import com.baseline.app.data.health.HealthConnectAvailability
+import com.baseline.app.data.health.MovementRhythmHelper
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.AhaBloodPressureZone
 import com.baseline.app.domain.model.BloodPressureSummary
@@ -319,6 +322,7 @@ fun TodayScreen(
             item {
                 ActivityCard(
                     today = state.todayMetric,
+                    activeHourStepThreshold = state.activeHourStepThreshold,
                     onClick = { activeSheet = TodayDetailSheet.Activity },
                 )
             }
@@ -1135,6 +1139,7 @@ private fun BpStatBlock(label: String, sys: Double?, dia: Double?, readings: Int
 @Composable
 private fun ActivityCard(
     today: DailyMetricSnapshot?,
+    activeHourStepThreshold: Int,
     onClick: () -> Unit,
 ) {
     ElevatedCard(
@@ -1207,6 +1212,82 @@ private fun ActivityCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+            val activeHours = today?.activeHours
+            if (activeHours != null) {
+                val hourlySteps = remember(today.hourlyStepsCsv) {
+                    MovementRhythmHelper.decodeHourlyStepsCsv(today.hourlyStepsCsv)
+                }
+                val workoutMask = today.hourlyWorkoutMask ?: 0
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "$activeHours active ${if (activeHours == 1) "hr" else "hrs"}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        today.longestSedentaryMinutes?.let { sit ->
+                            Text(
+                                text = "Longest sit ${UnitConverter.formatDurationMinutes(sit)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (hourlySteps != null) {
+                        val activeColor = MaterialTheme.colorScheme.primary
+                        val mutedColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(22.dp),
+                        ) {
+                            val startHour = 6
+                            val endHour = 23
+                            val count = endHour - startHour + 1
+                            val slotW = size.width / count.toFloat()
+                            val barW = (slotW * 0.62f).coerceAtLeast(3f)
+                            val maxSteps = maxOf(
+                                activeHourStepThreshold * 2,
+                                (startHour..endHour).maxOfOrNull { hourlySteps[it] } ?: 0,
+                            ).toFloat()
+                            for (i in 0 until count) {
+                                val h = startHour + i
+                                val steps = hourlySteps[h]
+                                val hasWorkout = (workoutMask and (1 shl h)) != 0
+                                val isActive = steps >= activeHourStepThreshold || hasWorkout
+                                val cx = slotW * i + (slotW - barW) / 2f
+                                if (isActive) {
+                                    val frac = if (hasWorkout && steps < activeHourStepThreshold) {
+                                        0.7f
+                                    } else {
+                                        (steps / maxSteps).coerceIn(0.32f, 1f)
+                                    }
+                                    val barH = size.height * frac
+                                    drawRoundRect(
+                                        color = if (hasWorkout) StrainBlue else activeColor,
+                                        topLeft = Offset(cx, size.height - barH),
+                                        size = Size(barW, barH),
+                                        cornerRadius = CornerRadius(3f, 3f),
+                                    )
+                                } else {
+                                    drawRoundRect(
+                                        color = mutedColor,
+                                        topLeft = Offset(cx, size.height - 4.dp.toPx()),
+                                        size = Size(barW, 4.dp.toPx()),
+                                        cornerRadius = CornerRadius(2f, 2f),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

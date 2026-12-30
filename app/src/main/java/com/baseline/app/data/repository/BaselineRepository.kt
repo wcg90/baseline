@@ -1,6 +1,7 @@
 package com.baseline.app.data.repository
 
 import com.baseline.app.data.health.HealthConnectManager
+import com.baseline.app.data.health.MovementRhythmHelper
 import com.baseline.app.data.local.BaselineDatabase
 import com.baseline.app.data.local.DailyMetricEntity
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
@@ -169,6 +170,24 @@ class BaselineRepository(
         val recomputed = ScoringEngine.recomputeSeries(existing, prefs.sleepTargetMinutes)
         dao.upsertAll(recomputed.map { DailyMetricEntity.fromSnapshot(it) })
         runCatching { onSyncCompleted() }
+    }
+
+    suspend fun recomputeMovementRhythmForThreshold(threshold: Int) = withContext(Dispatchers.IO) {
+        val safeThreshold = MovementRhythmHelper.sanitizeThreshold(threshold)
+        val existing = dao.getAll().map { it.toSnapshot() }
+        if (existing.isEmpty()) return@withContext
+        val updated = existing.mapNotNull { day ->
+            val recomputed = MovementRhythmHelper.recomputeActiveHours(
+                hourlyStepsCsv = day.hourlyStepsCsv,
+                hourlyWorkoutMask = day.hourlyWorkoutMask,
+                threshold = safeThreshold,
+            ) ?: return@mapNotNull null
+            if (recomputed == day.activeHours) null else day.copy(activeHours = recomputed)
+        }
+        if (updated.isNotEmpty()) {
+            dao.upsertAll(updated.map { DailyMetricEntity.fromSnapshot(it) })
+            runCatching { onSyncCompleted() }
+        }
     }
 
     companion object {

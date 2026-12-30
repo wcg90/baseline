@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +40,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.HealthConnectManager
+import com.baseline.app.data.health.MovementRhythmHelper
 import com.baseline.app.data.preferences.BaselinePreferences
 import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.preferences.KnownHealthSources
@@ -669,6 +673,27 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+
+                    HorizontalDivider()
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Active Hour Threshold", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Minimum steps per clock hour to count as active (hours with 5+ min of workouts always count).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MovementRhythmHelper.SUPPORTED_ACTIVE_HOUR_THRESHOLDS.forEach { threshold ->
+                                FilterChip(
+                                    selected = state.preferences.activeHourStepThreshold == threshold,
+                                    onClick = { viewModel.setActiveHourStepThreshold(threshold) },
+                                    label = { Text("$threshold steps") },
+                                )
+                            }
+                        }
                     }
 
                     HorizontalDivider()

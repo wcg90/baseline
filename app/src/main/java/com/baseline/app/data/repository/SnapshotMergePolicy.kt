@@ -55,6 +55,22 @@ object SnapshotMergePolicy {
             sleepAwakeMinutes = if (useIncomingSleep) inc?.sleepAwakeMinutes else base.sleepAwakeMinutes,
             sleepEfficiencyPct = if (useIncomingSleep) inc?.sleepEfficiencyPct else base.sleepEfficiencyPct,
             steps = if (stepsSynced) inc?.steps else (inc?.steps ?: base.steps),
+            activeHours = if (stepsSynced) inc?.activeHours else (inc?.activeHours ?: base.activeHours),
+            longestSedentaryMinutes = if (stepsSynced) {
+                inc?.longestSedentaryMinutes
+            } else {
+                inc?.longestSedentaryMinutes ?: base.longestSedentaryMinutes
+            },
+            hourlyStepsCsv = if (stepsSynced) {
+                inc?.hourlyStepsCsv
+            } else {
+                inc?.hourlyStepsCsv ?: base.hourlyStepsCsv
+            },
+            hourlyWorkoutMask = if (stepsSynced || exerciseSynced) {
+                inc?.hourlyWorkoutMask
+            } else {
+                inc?.hourlyWorkoutMask ?: base.hourlyWorkoutMask
+            },
             activeCaloriesKcal = if (activeCalSynced) {
                 inc?.activeCaloriesKcal
             } else {
@@ -120,6 +136,7 @@ object SnapshotMergePolicy {
             sleepDeepMinutes != null ||
             sleepLightMinutes != null ||
             steps != null ||
+            activeHours != null ||
             activeCaloriesKcal != null ||
             workoutMinutes != null ||
             workoutCount != null ||

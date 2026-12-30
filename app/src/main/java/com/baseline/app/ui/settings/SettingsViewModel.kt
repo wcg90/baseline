@@ -150,6 +150,13 @@ class SettingsViewModel(
         }
     }
 
+    fun setActiveHourStepThreshold(threshold: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setActiveHourStepThreshold(threshold)
+            repository.recomputeMovementRhythmForThreshold(threshold)
+        }
+    }
+
     fun setDayCutoffHour(hour: Int) {
         viewModelScope.launch {
             preferencesRepository.setDayCutoffHour(hour)

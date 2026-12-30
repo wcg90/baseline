@@ -26,6 +26,7 @@ object ImpactsCalculator {
     const val MIN_BUCKET_SIZE = 5
     const val ACTIVE_STEPS_THRESHOLD = 10_000L
     const val ACTIVE_WORKOUT_MINUTES_THRESHOLD = 20
+    const val STEADY_ACTIVE_HOURS_THRESHOLD = 8
     const val HIGH_STRAIN_THRESHOLD = 65.0
     const val HIGH_CAFFEINE_MG_THRESHOLD = 150.0
     const val HIGH_PROTEIN_GRAMS_THRESHOLD = 100.0
@@ -50,6 +51,9 @@ object ImpactsCalculator {
             // Alcohol card is ALWAYS computed on all days (never filtered by Sober Days Only).
             add(analyzeAlcohol(sorted, byDate, minBucketSize, resolvedAlcoholStart))
             add(analyzeActivity(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+            if (sorted.any { it.activeHours != null }) {
+                add(analyzeMovementRhythm(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+            }
             if (sorted.any { it.strainScore != null }) {
                 add(analyzeHighStrain(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
             }
@@ -519,6 +523,37 @@ object ImpactsCalculator {
             baselineLabel = "Rest / Light",
             buckets = buckets,
             pairedDaysCount = rest.size + active.size,
+        )
+    }
+
+    private fun analyzeMovementRhythm(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        excludeAlcoholConfounders: Boolean,
+        alcoholTrackingStartDate: LocalDate?,
+    ): ImpactAnalysisGroup {
+        val fewer = mutableListOf<DailyMetricSnapshot>()
+        val steady = mutableListOf<DailyMetricSnapshot>()
+        for (day in sorted) {
+            if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
+            val activeHours = day.activeHours ?: continue
+            val nextDay = byDate[day.date.plusDays(1)] ?: continue
+            if (!nextDay.hasNextMorningOutcome()) continue
+            if (activeHours >= STEADY_ACTIVE_HOURS_THRESHOLD) steady.add(nextDay) else fewer.add(nextDay)
+        }
+        val buckets = buildGroupBuckets(
+            baselineId = "rhythm_low",
+            baselineLabel = "< $STEADY_ACTIVE_HOURS_THRESHOLD active hrs",
+            baselineOutcomes = fewer,
+            comparisons = listOf(Triple("rhythm_steady", "≥ $STEADY_ACTIVE_HOURS_THRESHOLD active hrs", steady)),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.MOVEMENT_RHYTHM,
+            baselineLabel = "< $STEADY_ACTIVE_HOURS_THRESHOLD active hrs",
+            buckets = buckets,
+            pairedDaysCount = fewer.size + steady.size,
         )
     }
 

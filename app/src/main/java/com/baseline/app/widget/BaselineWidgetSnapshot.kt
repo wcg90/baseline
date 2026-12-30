@@ -48,6 +48,7 @@ data class BaselineWidgetSnapshot(
     val sleepLightMinutes: Int = 0,
     val sleepAwakeMinutes: Int = 0,
     val stepsDisplay: String = "—",
+    val activeHoursDisplay: String = "",
     val workoutSummaryDisplay: String = "0 workouts",
     val workouts7dSummary: String = "0 workouts",
     val avg7dStepsDisplay: String = "—",

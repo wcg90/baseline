@@ -1260,6 +1260,38 @@ private fun ActivityDetailContent(
         )
     }
 
+    if (detail.activeHoursToday != null || detail.hourlyStepsToday != null) {
+        SectionLabel("MOVEMENT RHYTHM")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompactStatTile(
+                label = detail.avg60dActiveHours?.let {
+                    String.format(Locale.US, "Active hrs (60d %.1f)", it)
+                } ?: "Active hrs",
+                value = detail.activeHoursToday?.let { "$it hrs" } ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+            CompactStatTile(
+                label = detail.avg7dLongestSedentaryMinutes?.let {
+                    "Longest sit (7d ${UnitConverter.formatDurationMinutes(it)})"
+                } ?: "Longest sit",
+                value = detail.longestSedentaryMinutesToday?.let {
+                    UnitConverter.formatDurationMinutes(it)
+                } ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        detail.hourlyStepsToday?.let { hourly ->
+            HourlyRhythmChart(
+                hourlySteps = hourly,
+                workoutMask = detail.hourlyWorkoutMaskToday,
+                threshold = detail.activeHourStepThreshold,
+            )
+        }
+    }
+
     if (detail.p90Steps60d != null || detail.p90WorkoutMinutes60d != null || detail.p90ActiveCalories60d != null) {
         SectionLabel("60-DAY HIGH BENCHMARKS (P90)")
         Row(
@@ -1323,6 +1355,7 @@ private fun ActivityDetailContent(
                 it.steps != null || (it.workoutMinutes ?: 0) > 0 || it.activeCaloriesKcal != null
             }.forEach { day ->
                 val secondary = buildList {
+                    day.activeHours?.let { add("$it active hrs") }
                     day.workoutMinutes?.takeIf { it > 0 }?.let {
                         add(UnitConverter.formatDurationMinutes(it) + " workout")
                     }
@@ -1340,7 +1373,7 @@ private fun ActivityDetailContent(
 
     CollapsibleCalculationSection(key = "activity") {
         Text(
-            text = "7-day averages average available days inside the past week. 60-day high benchmarks use the 90th percentile (p90) across prior 60 days — the same targets that scale your Strain score.",
+            text = "7-day averages average available days inside the past week. 60-day high benchmarks use the 90th percentile (p90) across prior 60 days — the same targets that scale your Strain score. An active hour counts ≥ ${detail.activeHourStepThreshold} steps or ≥ 5 min of a logged workout. Longest sit measures consecutive awake 30-min blocks without movement.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1353,6 +1386,91 @@ private fun ActivityDetailContent(
         showSettings = !healthConnectReady,
         onOpenSettings = onOpenSettings,
     )
+}
+
+@Composable
+private fun HourlyRhythmChart(
+    hourlySteps: IntArray,
+    workoutMask: Int,
+    threshold: Int,
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val mutedColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val lineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "24-hour distribution",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "Line: $threshold steps/hr · Blue: workout",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(96.dp),
+        ) {
+            val count = 24
+            val maxVal = maxOf(
+                threshold * 2,
+                hourlySteps.maxOrNull() ?: 0,
+            ).toFloat()
+            val slotW = size.width / count.toFloat()
+            val barW = (slotW * 0.65f).coerceAtLeast(3f)
+            val thresholdY = size.height * (1f - (threshold / maxVal).coerceIn(0f, 1f))
+            drawLine(
+                color = lineColor,
+                start = Offset(0f, thresholdY),
+                end = Offset(size.width, thresholdY),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+            )
+            for (h in 0 until count) {
+                val steps = if (h < hourlySteps.size) hourlySteps[h] else 0
+                val hasWorkout = (workoutMask and (1 shl h)) != 0
+                val isActive = steps >= threshold || hasWorkout
+                val x = h * slotW + (slotW - barW) / 2f
+                val barH = if (steps <= 0 && !hasWorkout) {
+                    2.dp.toPx()
+                } else {
+                    val frac = if (hasWorkout && steps == 0) 0.5f else (steps / maxVal).coerceIn(0.05f, 1f)
+                    (size.height * frac).coerceAtLeast(3.dp.toPx())
+                }
+                val color = when {
+                    hasWorkout -> StrainBlue
+                    isActive -> activeColor
+                    else -> mutedColor
+                }
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(x, size.height - barH),
+                    size = Size(barW, barH),
+                    cornerRadius = CornerRadius(3f, 3f),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            listOf("12a", "6a", "12p", "6p", "11p").forEach { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }
 
 @Composable

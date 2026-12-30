@@ -42,6 +42,7 @@ enum class StrainChartMode(val label: String) {
     STRAIN("Strain"),
     STEPS("Steps"),
     CALORIES("Active kcal"),
+    ACTIVE_HOURS("Active hrs"),
 }
 
 enum class CompareMetric(val label: String, val unitSuffix: String) {
@@ -54,6 +55,8 @@ enum class CompareMetric(val label: String, val unitSuffix: String) {
     BODY_FAT("Body Fat", "%"),
     BP_SYSTOLIC("BP Systolic", "mmHg"),
     STEPS("Steps", ""),
+    ACTIVE_HOURS("Active Hours", "hrs"),
+    LONGEST_SEDENTARY_HRS("Longest Sit", "h"),
     ACTIVE_KCAL("Active kcal", "kcal"),
     ALCOHOL("Alcohol", "dr"),
     NUTRITION_KCAL("Calories", "kcal"),
@@ -82,6 +85,8 @@ enum class CompareMetric(val label: String, val unitSuffix: String) {
         BODY_FAT -> day.bodyFatPct
         BP_SYSTOLIC -> day.bpSystolicAvg
         STEPS -> day.steps?.toDouble()
+        ACTIVE_HOURS -> day.activeHours?.toDouble()
+        LONGEST_SEDENTARY_HRS -> day.longestSedentaryMinutes?.let { it / 60.0 }
         ACTIVE_KCAL -> day.activeCaloriesKcal
         ALCOHOL -> AlcoholTrackingPolicy.effectiveAlcoholDrinks(day, alcoholTrackingStartDate)
         NUTRITION_KCAL -> day.nutritionCaloriesKcal
@@ -97,6 +102,8 @@ enum class CompareMetric(val label: String, val unitSuffix: String) {
     fun formatValue(value: Double, weightUnit: WeightUnit): String = when (this) {
         RECOVERY, BODY_FAT, HABITS_PCT -> String.format(Locale.US, "%.0f%%", value)
         STRAIN, STEPS -> String.format(Locale.US, "%.0f", value)
+        ACTIVE_HOURS -> String.format(Locale.US, "%.0f hrs", value)
+        LONGEST_SEDENTARY_HRS -> String.format(Locale.US, "%.1fh", value)
         ACTIVE_KCAL, NUTRITION_KCAL -> String.format(Locale.US, "%.0f kcal", value)
         PROTEIN_G -> String.format(Locale.US, "%.0f g", value)
         CAFFEINE_MG -> String.format(Locale.US, "%.0f mg", value)

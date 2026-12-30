@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExternalHabitMetaEntity::class,
         ExternalHabitDailyEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class BaselineDatabase : RoomDatabase() {
@@ -30,7 +30,7 @@ abstract class BaselineDatabase : RoomDatabase() {
                 BaselineDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }
     }
@@ -93,5 +93,17 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
         db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `caffeineMg` REAL")
         db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `spo2Pct` REAL")
         db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `respiratoryRateBpm` REAL")
+    }
+}
+
+/**
+ * v3 -> v4: adds nullable Movement Rhythm columns to `daily_metrics`.
+ */
+val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `activeHours` INTEGER")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `longestSedentaryMinutes` INTEGER")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `hourlyStepsCsv` TEXT")
+        db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `hourlyWorkoutMask` INTEGER")
     }
 }

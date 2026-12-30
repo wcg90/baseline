@@ -25,6 +25,10 @@ class BaselineBackupCodecTest {
             sleepAwakeMinutes = 30,
             sleepEfficiencyPct = 93.3,
             steps = 11234L,
+            activeHours = 9,
+            longestSedentaryMinutes = 150,
+            hourlyStepsCsv = "0,0,0,0,0,0,0,100,400,300,350,280,500,320,260,120,400,300,100,0,0,0,0,0",
+            hourlyWorkoutMask = 1 shl 18,
             nutritionCaloriesKcal = 2250.0,
             nutritionProteinGrams = 155.0,
             nutritionCarbsGrams = 220.0,
@@ -39,12 +43,17 @@ class BaselineBackupCodecTest {
             dayCutoffHour = 5,
             weightUnit = WeightUnit.KG,
             backfillDays = 180,
+            activeHourStepThreshold = 200,
         )
         val json = BaselineBackupCodec.encode(listOf(day), prefs, exportedAtMs = 1700000000000L)
         val decoded = BaselineBackupCodec.decode(json)
 
         assertEquals(1, decoded.days.size)
         val out = decoded.days.first()
+        assertEquals(9, out.activeHours)
+        assertEquals(150, out.longestSedentaryMinutes)
+        assertEquals(1 shl 18, out.hourlyWorkoutMask)
+        assertEquals(200, decoded.settings.activeHourStepThreshold)
         assertEquals(95, out.sleepRemMinutes)
         assertEquals(85, out.sleepDeepMinutes)
         assertEquals(93.3, out.sleepEfficiencyPct!!, 0.01)

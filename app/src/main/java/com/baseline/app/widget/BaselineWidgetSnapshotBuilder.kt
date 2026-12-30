@@ -94,6 +94,9 @@ object BaselineWidgetSnapshotBuilder {
         }.orEmpty()
 
         val stepsDisplay = todayMetric?.steps?.let { UnitConverter.formatNumber(it) } ?: "—"
+        val activeHoursDisplay = todayMetric?.activeHours?.let {
+            "$it active ${if (it == 1) "hr" else "hrs"}"
+        }.orEmpty()
         val workoutMins = todayMetric?.workoutMinutes ?: 0
         val workoutCount = todayMetric?.workoutCount ?: 0
         val workoutSummaryDisplay = when {
@@ -268,6 +271,7 @@ object BaselineWidgetSnapshotBuilder {
             sleepLightMinutes = todayMetric?.sleepLightMinutes ?: 0,
             sleepAwakeMinutes = todayMetric?.sleepAwakeMinutes ?: 0,
             stepsDisplay = stepsDisplay,
+            activeHoursDisplay = activeHoursDisplay,
             workoutSummaryDisplay = workoutSummaryDisplay,
             workouts7dSummary = workouts7dSummary,
             avg7dStepsDisplay = avg7dStepsDisplay,
