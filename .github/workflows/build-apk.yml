@@ -9,6 +9,14 @@ on:
       - 'LICENSE'
       - 'SECURITY.md'
       - '.github/ISSUE_TEMPLATE/**'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
+      - 'SECURITY.md'
+      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
 
 permissions:
@@ -43,6 +51,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Configure release signing
+        if: github.event_name != 'pull_request'
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
@@ -67,10 +76,16 @@ jobs:
             printf 'keyPassword=%s\n' "$SIGNING_KEY_PASSWORD"
           } > keystore.properties
 
+      - name: Run unit tests and debug build (PR check)
+        if: github.event_name == 'pull_request'
+        run: bash ./gradlew -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" testDebugUnitTest assembleDebug
+
       - name: Run unit tests and build release APK & AAB
+        if: github.event_name != 'pull_request'
         run: bash ./gradlew -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" testDebugUnitTest assembleRelease bundleRelease
 
       - name: Verify release APK signature
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
@@ -81,6 +96,7 @@ jobs:
           "$APKSIGNER" verify --print-certs "$APK_PATH"
 
       - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -110,6 +126,7 @@ jobs:
             --latest
 
       - name: Upload AAB to Google Play (Internal Testing)
+        if: github.event_name != 'pull_request'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
@@ -120,5 +137,5 @@ jobs:
           whatsNewDirectory: distribution/whatsnew
 
       - name: Clean up signing files
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         run: rm -f keystore.properties "${{ runner.temp }}/release.jks"

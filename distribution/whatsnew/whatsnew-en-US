@@ -1,1 +1,1 @@
-- Impacts and Top Findings now group by confidence tier (Strong, Likely, Noise) and sort by largest absolute effect size within each tier so the biggest real effects appear first.
+- Under-the-hood Impacts screen modularization and build workflow improvements.
