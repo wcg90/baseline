@@ -1,2 +1,3 @@
-- Fixes Health Connect multi-source sync for Weight, Body Composition, HRV, Resting HR, and Workouts so a single reading from one app no longer wipes out daily history from another primary scale or wearable while still filtering aggregator echoes.
-- Fixes Weight EWMA trend smoothing to stop carrying forward stale weights past 30 days and re-seed cleanly after long gaps between weigh-ins.
+- Impacts now sort by p-value with a tappable Top Findings summary, muted noise deltas, collapsed warming-up cards, a "Significant only" filter, and smooth reorder animations.
+- Today's Health Monitor strip now surfaces Alert and Watch metrics first.
+- Trends moves empty charts into compact bottom cards and adds sample-size-aware significance badges and correlation-ranked metric pickers to Compare Any 2.

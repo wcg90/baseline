@@ -1,5 +1,6 @@
 package com.baseline.app.domain.scoring
 
+import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.HabitBpBucket
 import com.baseline.app.domain.model.HabitBpOutcome
@@ -7,6 +8,7 @@ import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.HabitLogDay
 import com.baseline.app.domain.model.HabitMoodOutcome
 import com.baseline.app.domain.model.HabitImpactResult
+import com.baseline.app.domain.model.HabitOutcomeMetric
 import com.baseline.app.domain.model.HabitsImpactAnalysis
 import com.baseline.app.domain.model.ImpactAnalysisGroup
 import com.baseline.app.domain.model.ImpactBucket
@@ -14,12 +16,16 @@ import com.baseline.app.domain.model.ImpactCategory
 import com.baseline.app.domain.model.MoodDaySnapshot
 import com.baseline.app.domain.model.SameDayMoodBucket
 import com.baseline.app.domain.model.SameDayRecoveryMoodAnalysis
+import com.baseline.app.domain.model.TopImpactFinding
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 object ImpactsCalculator {
@@ -47,37 +53,200 @@ object ImpactsCalculator {
         val byDate = sorted.associateBy { it.date }
         val resolvedAlcoholStart = alcoholTrackingStartDate
             ?: AlcoholTrackingPolicy.resolveStartDate(sorted, configuredStartDateIso = null)
-        return buildList {
-            // Alcohol card is ALWAYS computed on all days (never filtered by Sober Days Only).
-            add(analyzeAlcohol(sorted, byDate, minBucketSize, resolvedAlcoholStart))
-            add(analyzeActivity(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
-            if (sorted.any { it.activeHours != null }) {
-                add(analyzeMovementRhythm(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
-            }
-            if (sorted.any { it.strainScore != null }) {
-                add(analyzeHighStrain(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
-            }
-            if (sorted.any { (it.sleepMinutes ?: 0) > 0 }) {
+        return sortGroupsByPValue(
+            buildList {
+                // Alcohol card is ALWAYS computed on all days (never filtered by Sober Days Only).
+                add(analyzeAlcohol(sorted, byDate, minBucketSize, resolvedAlcoholStart))
+                add(analyzeActivity(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                if (sorted.any { it.activeHours != null }) {
+                    add(analyzeMovementRhythm(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                }
+                if (sorted.any { it.strainScore != null }) {
+                    add(analyzeHighStrain(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                }
+                if (sorted.any { (it.sleepMinutes ?: 0) > 0 }) {
+                    add(
+                        analyzeSleepDuration(
+                            sorted = sorted,
+                            byDate = byDate,
+                            minBucketSize = minBucketSize,
+                            excludeAlcoholConfounders = excludeAlcoholConfounders,
+                            sleepTargetMinutes = sleepTargetMinutes,
+                            alcoholTrackingStartDate = resolvedAlcoholStart,
+                        ),
+                    )
+                }
+                add(analyzeSleepTiming(sorted, byDate, zoneId, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                if (sorted.any { it.caffeineMg != null }) {
+                    add(analyzeCaffeine(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                }
+                if (sorted.any { it.nutritionProteinGrams != null }) {
+                    add(analyzeProtein(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                }
+            },
+        )
+    }
+
+    fun sortGroupsByPValue(groups: List<ImpactAnalysisGroup>): List<ImpactAnalysisGroup> =
+        groups.sortedWith(
+            compareBy<ImpactAnalysisGroup>(
+                { it.bestPValue == null },
+                { it.bestPValue ?: Double.POSITIVE_INFINITY },
+                { -it.pairedDaysCount },
+                { it.category.ordinal },
+            ),
+        )
+
+    fun sortHabitsByPValue(
+        habits: List<HabitImpactResult>,
+        outcomeMetric: HabitOutcomeMetric = HabitOutcomeMetric.RECOVERY,
+    ): List<HabitImpactResult> = habits.sortedWith(
+        compareBy<HabitImpactResult>(
+            { it.pValueFor(outcomeMetric) == null },
+            { it.pValueFor(outcomeMetric) ?: Double.POSITIVE_INFINITY },
+            { -it.sampleCountFor(outcomeMetric) },
+            { it.habit.name.lowercase(Locale.US) },
+        ),
+    )
+
+    fun extractTopFindings(
+        coreGroups: List<ImpactAnalysisGroup>,
+        moodNextDayGroup: ImpactAnalysisGroup?,
+        sameDayRecoveryMood: SameDayRecoveryMoodAnalysis?,
+        habitsAnalysis: HabitsImpactAnalysis?,
+        habitOutcome: HabitOutcomeMetric,
+    ): List<TopImpactFinding> = buildList {
+        for (group in coreGroups) {
+            findingFromGroup(
+                group = group,
+                targetKey = group.category.name,
+            )?.let(::add)
+        }
+        if (moodNextDayGroup != null) {
+            findingFromGroup(
+                group = moodNextDayGroup,
+                targetKey = "mood_next_day",
+            )?.let(::add)
+        }
+        if (sameDayRecoveryMood != null) {
+            val best = sameDayRecoveryMood.buckets
+                .asSequence()
+                .filter { !it.isBaseline && it.confidence.isActionableSignal() && it.pValue?.isFinite() == true }
+                .minByOrNull { it.pValue!! }
+            val delta = best?.deltaPleasantness
+            if (best != null && delta != null) {
                 add(
-                    analyzeSleepDuration(
-                        sorted = sorted,
-                        byDate = byDate,
-                        minBucketSize = minBucketSize,
-                        excludeAlcoholConfounders = excludeAlcoholConfounders,
-                        sleepTargetMinutes = sleepTargetMinutes,
-                        alcoholTrackingStartDate = resolvedAlcoholStart,
+                    TopImpactFinding(
+                        targetKey = "same_day_recovery_mood",
+                        title = "Recovery → Mood",
+                        subtitle = best.label,
+                        deltaText = "${UnitConverter.formatSigned(delta, 2)} mood",
+                        isPositive = delta > 0.0,
+                        confidence = best.confidence,
+                        pValue = best.pValue!!,
                     ),
                 )
             }
-            add(analyzeSleepTiming(sorted, byDate, zoneId, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
-            if (sorted.any { it.caffeineMg != null }) {
-                add(analyzeCaffeine(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
-            }
-            if (sorted.any { it.nutritionProteinGrams != null }) {
-                add(analyzeProtein(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+        }
+        for (habit in habitsAnalysis?.readyHabits.orEmpty()) {
+            when (habitOutcome) {
+                HabitOutcomeMetric.RECOVERY -> {
+                    val b = habit.completedBucket
+                    val p = b.pValue?.takeIf { it.isFinite() } ?: continue
+                    if (!b.confidence.isActionableSignal()) continue
+                    val (deltaText, isPositive) = formatPrimaryImpactDelta(b) ?: continue
+                    add(
+                        TopImpactFinding(
+                            targetKey = "habit_${habit.habit.habitId}",
+                            title = habit.habit.name,
+                            subtitle = "Completed · Recovery",
+                            deltaText = deltaText,
+                            isPositive = isPositive,
+                            confidence = b.confidence,
+                            pValue = p,
+                        ),
+                    )
+                }
+                HabitOutcomeMetric.MOOD -> {
+                    val b = habit.moodOutcome?.completedBucket ?: continue
+                    val p = b.pValue?.takeIf { it.isFinite() } ?: continue
+                    if (!b.confidence.isActionableSignal()) continue
+                    val delta = b.deltaPleasantness ?: continue
+                    add(
+                        TopImpactFinding(
+                            targetKey = "habit_${habit.habit.habitId}",
+                            title = habit.habit.name,
+                            subtitle = "Completed · Mood",
+                            deltaText = "${UnitConverter.formatSigned(delta, 2)} mood",
+                            isPositive = delta > 0.0,
+                            confidence = b.confidence,
+                            pValue = p,
+                        ),
+                    )
+                }
+                HabitOutcomeMetric.BLOOD_PRESSURE -> {
+                    val b = habit.bpOutcome?.completedBucket ?: continue
+                    val p = b.pValue?.takeIf { it.isFinite() } ?: continue
+                    if (!b.confidence.isActionableSignal()) continue
+                    val delta = b.deltaSystolic ?: continue
+                    add(
+                        TopImpactFinding(
+                            targetKey = "habit_${habit.habit.habitId}",
+                            title = habit.habit.name,
+                            subtitle = "Completed · BP",
+                            deltaText = "${UnitConverter.formatSigned(delta, 1, "mmHg")} sys",
+                            isPositive = delta < 0.0,
+                            confidence = b.confidence,
+                            pValue = p,
+                        ),
+                    )
+                }
             }
         }
+    }.sortedWith(
+        compareBy<TopImpactFinding>(
+            { it.pValue },
+            { it.title.lowercase(Locale.US) },
+        ),
+    )
+
+    private fun findingFromGroup(
+        group: ImpactAnalysisGroup,
+        targetKey: String,
+    ): TopImpactFinding? {
+        val best = group.buckets
+            .asSequence()
+            .filter { !it.isBaseline && it.confidence.isActionableSignal() && it.pValue?.isFinite() == true }
+            .minByOrNull { it.pValue!! } ?: return null
+        val (deltaText, isPositive) = formatPrimaryImpactDelta(best) ?: return null
+        return TopImpactFinding(
+            targetKey = targetKey,
+            title = group.category.title,
+            subtitle = best.label,
+            deltaText = deltaText,
+            isPositive = isPositive,
+            confidence = best.confidence,
+            pValue = best.pValue!!,
+        )
     }
+
+    private fun formatPrimaryImpactDelta(bucket: ImpactBucket): Pair<String, Boolean>? = when {
+        bucket.deltaRecovery != null -> {
+            "${UnitConverter.formatSigned(bucket.deltaRecovery, 0, "%")} rec" to (bucket.deltaRecovery > 0.0)
+        }
+        bucket.deltaHrv != null -> {
+            "${UnitConverter.formatSigned(bucket.deltaHrv, 0, "ms")} HRV" to (bucket.deltaHrv > 0.0)
+        }
+        bucket.deltaSleepMinutes != null -> {
+            val sign = if (bucket.deltaSleepMinutes >= 0.0) "+" else "-"
+            val formatted = "$sign${UnitConverter.formatDurationMinutes(abs(bucket.deltaSleepMinutes).roundToInt())} sleep"
+            formatted to (bucket.deltaSleepMinutes > 0.0)
+        }
+        else -> null
+    }
+
+    private fun ImpactConfidence.isActionableSignal(): Boolean =
+        this == ImpactConfidence.STRONG || this == ImpactConfidence.LIKELY
 
     /**
      * Day D mood (Valence avg pleasantness) correlated against Day D+1 Recovery, HRV, RHR, and Sleep.
@@ -328,7 +497,7 @@ object ImpactsCalculator {
         }
 
         return HabitsImpactAnalysis(
-            readyHabits = ready.sortedBy { it.habit.name.lowercase() },
+            readyHabits = sortHabitsByPValue(ready, HabitOutcomeMetric.RECOVERY),
             warmingUpHabits = warmingUp.sortedByDescending {
                 it.completedBucket.sampleCount + it.notCompletedBucket.sampleCount
             },

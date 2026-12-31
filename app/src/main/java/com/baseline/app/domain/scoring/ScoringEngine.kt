@@ -265,7 +265,29 @@ object ScoringEngine {
                 ),
             )
         }
-        return items
+        return sortHealthMonitorBySeverity(items)
+    }
+
+    fun sortHealthMonitorBySeverity(items: List<HealthMonitorItem>): List<HealthMonitorItem> =
+        items.sortedWith(
+            compareBy<HealthMonitorItem>(
+                { flagSeverityRank(it.flag) },
+                {
+                    if (it.flag == HealthFlagLevel.ALERT || it.flag == HealthFlagLevel.WATCH) {
+                        -(it.zScore?.takeIf { z -> z.isFinite() }?.let(::abs) ?: -1.0)
+                    } else {
+                        0.0
+                    }
+                },
+                { it.kind.ordinal },
+            ),
+        )
+
+    private fun flagSeverityRank(flag: HealthFlagLevel): Int = when (flag) {
+        HealthFlagLevel.ALERT -> 0
+        HealthFlagLevel.WATCH -> 1
+        HealthFlagLevel.NORMAL -> 2
+        HealthFlagLevel.INSUFFICIENT_DATA -> 3
     }
 
     private fun evaluateScalar(

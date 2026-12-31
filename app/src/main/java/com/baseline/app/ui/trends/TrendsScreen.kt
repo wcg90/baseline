@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -65,13 +66,17 @@ import com.baseline.app.domain.model.TrendSection
 import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.BpTwoWindowSummary
 import com.baseline.app.domain.scoring.BpWindowSummary
+import com.baseline.app.domain.scoring.ImpactConfidence
+import com.baseline.app.domain.scoring.PearsonCorrelationResult
 import com.baseline.app.ui.theme.BodyFatAmber
 import com.baseline.app.ui.theme.BpCrisis
 import com.baseline.app.ui.theme.BpElevated
 import com.baseline.app.ui.theme.BpNormal
 import com.baseline.app.ui.theme.BpStage1
 import com.baseline.app.ui.theme.BpStage2
+import com.baseline.app.ui.theme.FlagMuted
 import com.baseline.app.ui.theme.RecoveryLow
+import com.baseline.app.ui.theme.RecoveryModerate
 import com.baseline.app.ui.theme.RecoveryOptimal
 import com.baseline.app.ui.theme.SleepIndigo
 import com.baseline.app.ui.theme.StrainBlue
@@ -93,22 +98,18 @@ fun TrendsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    val orderedSections = remember(state.days) { orderTrendSections(state.days) }
 
-    LaunchedEffect(requestedSection, state.days.isNotEmpty()) {
+    LaunchedEffect(requestedSection, state.days.isNotEmpty(), orderedSections) {
         val target = requestedSection ?: return@LaunchedEffect
         if (state.days.isNotEmpty()) {
-            val itemIndex = when (target) {
-                TrendSection.WEIGHT -> 1
-                TrendSection.RECOVERY -> 2
-                TrendSection.SLEEP -> 3
-                TrendSection.STRAIN -> 4
-                TrendSection.BLOOD_PRESSURE -> 5
-                TrendSection.COMPARE -> 6
-            }
+            val idx = orderedSections.indexOf(target)
             if (target == TrendSection.COMPARE && !state.compareExpanded) {
                 viewModel.toggleCompareExpanded()
             }
-            listState.animateScrollToItem(itemIndex)
+            if (idx >= 0) {
+                listState.animateScrollToItem(idx + 1)
+            }
         }
         onConsumedRequestedSection()
     }
@@ -119,7 +120,7 @@ fun TrendsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
+        item(key = "range_selector") {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 TrendRange.entries.forEachIndexed { index, range ->
                     SegmentedButton(
@@ -137,7 +138,7 @@ fun TrendsScreen(
         }
 
         if (state.days.isEmpty()) {
-            item {
+            item(key = "empty_state") {
                 ElevatedCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
@@ -156,67 +157,139 @@ fun TrendsScreen(
                 }
             }
         } else {
-            item {
-                WeightTrendChartCard(
-                    days = state.days,
-                    weightUnit = state.weightUnit,
-                    showBodyFat = state.showBodyFatOverlay,
-                    onToggleBodyFat = viewModel::toggleBodyFatOverlay,
-                )
-            }
-            item {
-                RecoveryHrvRhrChartCard(
-                    days = state.days,
-                    showRecovery = state.showRecoverySeries,
-                    showHrv = state.showHrvSeries,
-                    showRhr = state.showRhrSeries,
-                    onToggleRecovery = viewModel::toggleRecoverySeries,
-                    onToggleHrv = viewModel::toggleHrvSeries,
-                    onToggleRhr = viewModel::toggleRhrSeries,
-                )
-            }
-            item {
-                SleepTrendChartCard(
-                    days = state.days,
-                    sleepTargetMinutes = state.sleepTargetMinutes,
-                )
-            }
-            item {
-                StrainActivityChartCard(
-                    days = state.days,
-                    mode = state.strainMode,
-                    onSelectMode = viewModel::setStrainMode,
-                )
-            }
-            item {
-                BloodPressureChartCard(
-                    days = state.days,
-                    bpSummary = state.bpSummary,
-                    showAmPmSplit = state.showBpAmPmSplit,
-                    onToggleAmPm = viewModel::toggleBpAmPmSplit,
-                )
-            }
-            item {
-                CompareAnyTwoChartCard(
-                    days = state.days,
-                    weightUnit = state.weightUnit,
-                    moodsByDate = state.moodsByDate,
-                    habitsPctByDate = state.habitsPctByDate,
-                    effectiveAlcoholStartDate = state.effectiveAlcoholStartDate,
-                    expanded = state.compareExpanded,
-                    primary = state.comparePrimary,
-                    overlay = state.compareOverlay,
-                    availableMetrics = state.availableCompareMetrics,
-                    correlationR = state.compareCorrelationR,
-                    comparePairedCount = state.comparePairedCount,
-                    onToggleExpanded = viewModel::toggleCompareExpanded,
-                    onSelectPrimary = viewModel::setComparePrimary,
-                    onSelectOverlay = viewModel::setCompareOverlay,
-                )
+            items(orderedSections, key = { it.name }) { section ->
+                val itemMod = Modifier.animateItem()
+                val hasData = hasTrendDataInWindow(section, state.days)
+                when (section) {
+                    TrendSection.WEIGHT -> if (hasData) {
+                        WeightTrendChartCard(
+                            days = state.days,
+                            weightUnit = state.weightUnit,
+                            showBodyFat = state.showBodyFatOverlay,
+                            onToggleBodyFat = viewModel::toggleBodyFatOverlay,
+                            modifier = itemMod,
+                        )
+                    } else {
+                        EmptyTrendCard(
+                            title = "Weight (${state.weightUnit.label})",
+                            rangeLabel = state.range.label,
+                            modifier = itemMod,
+                        )
+                    }
+                    TrendSection.RECOVERY -> if (hasData) {
+                        RecoveryHrvRhrChartCard(
+                            days = state.days,
+                            showRecovery = state.showRecoverySeries,
+                            showHrv = state.showHrvSeries,
+                            showRhr = state.showRhrSeries,
+                            onToggleRecovery = viewModel::toggleRecoverySeries,
+                            onToggleHrv = viewModel::toggleHrvSeries,
+                            onToggleRhr = viewModel::toggleRhrSeries,
+                            modifier = itemMod,
+                        )
+                    } else {
+                        EmptyTrendCard(
+                            title = "Recovery, HRV & RHR",
+                            rangeLabel = state.range.label,
+                            modifier = itemMod,
+                        )
+                    }
+                    TrendSection.SLEEP -> if (hasData) {
+                        SleepTrendChartCard(
+                            days = state.days,
+                            sleepTargetMinutes = state.sleepTargetMinutes,
+                            modifier = itemMod,
+                        )
+                    } else {
+                        EmptyTrendCard(
+                            title = "Sleep Duration & Stages",
+                            rangeLabel = state.range.label,
+                            modifier = itemMod,
+                        )
+                    }
+                    TrendSection.STRAIN -> if (hasData) {
+                        StrainActivityChartCard(
+                            days = state.days,
+                            mode = state.strainMode,
+                            onSelectMode = viewModel::setStrainMode,
+                            modifier = itemMod,
+                        )
+                    } else {
+                        EmptyTrendCard(
+                            title = "Strain & Activity",
+                            rangeLabel = state.range.label,
+                            modifier = itemMod,
+                        )
+                    }
+                    TrendSection.BLOOD_PRESSURE -> if (hasData) {
+                        BloodPressureChartCard(
+                            days = state.days,
+                            bpSummary = state.bpSummary,
+                            showAmPmSplit = state.showBpAmPmSplit,
+                            onToggleAmPm = viewModel::toggleBpAmPmSplit,
+                            modifier = itemMod,
+                        )
+                    } else {
+                        EmptyTrendCard(
+                            title = "Blood Pressure (mmHg)",
+                            rangeLabel = state.range.label,
+                            modifier = itemMod,
+                        )
+                    }
+                    TrendSection.COMPARE -> CompareAnyTwoChartCard(
+                        days = state.days,
+                        weightUnit = state.weightUnit,
+                        moodsByDate = state.moodsByDate,
+                        habitsPctByDate = state.habitsPctByDate,
+                        effectiveAlcoholStartDate = state.effectiveAlcoholStartDate,
+                        expanded = state.compareExpanded,
+                        primary = state.comparePrimary,
+                        overlay = state.compareOverlay,
+                        compareCorrelation = state.compareCorrelation,
+                        comparePairedCount = state.comparePairedCount,
+                        rankedPrimaryCandidates = state.rankedPrimaryCandidates,
+                        rankedOverlayCandidates = state.rankedOverlayCandidates,
+                        onToggleExpanded = viewModel::toggleCompareExpanded,
+                        onSelectPrimary = viewModel::setComparePrimary,
+                        onSelectOverlay = viewModel::setCompareOverlay,
+                        modifier = itemMod,
+                    )
+                }
             }
         }
 
-        item { Spacer(Modifier.height(12.dp)) }
+        item(key = "bottom_spacer") { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+private fun EmptyTrendCard(
+    title: String,
+    rangeLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    ElevatedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "No data in $rangeLabel",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            )
+        }
     }
 }
 
@@ -226,6 +299,7 @@ private fun WeightTrendChartCard(
     weightUnit: WeightUnit,
     showBodyFat: Boolean,
     onToggleBodyFat: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val rawVals = days.map { it.weightKg?.let { kg -> UnitConverter.convertWeight(kg, weightUnit) } }
     val ewmaVals = days.map { it.ewmaWeightKg?.let { kg -> UnitConverter.convertWeight(kg, weightUnit) } }
@@ -236,7 +310,7 @@ private fun WeightTrendChartCard(
     var selectedIdx by remember(days.size, weightUnit) { mutableStateOf<Int?>(null) }
 
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(
@@ -360,6 +434,7 @@ private fun RecoveryHrvRhrChartCard(
     onToggleRecovery: () -> Unit,
     onToggleHrv: () -> Unit,
     onToggleRhr: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
@@ -370,7 +445,7 @@ private fun RecoveryHrvRhrChartCard(
     val activeCount = (if (showRecovery) 1 else 0) + (if (showHrv) 1 else 0) + (if (showRhr) 1 else 0)
 
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(
@@ -500,6 +575,7 @@ private fun RecoveryHrvRhrChartCard(
 private fun SleepTrendChartCard(
     days: List<DailyMetricSnapshot>,
     sleepTargetMinutes: Int,
+    modifier: Modifier = Modifier,
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
@@ -519,7 +595,7 @@ private fun SleepTrendChartCard(
     }
 
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(
@@ -653,6 +729,7 @@ private fun StrainActivityChartCard(
     days: List<DailyMetricSnapshot>,
     mode: StrainChartMode,
     onSelectMode: (StrainChartMode) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
@@ -677,7 +754,7 @@ private fun StrainActivityChartCard(
     }
 
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(
@@ -800,6 +877,7 @@ private fun BloodPressureChartCard(
     bpSummary: BpTwoWindowSummary,
     showAmPmSplit: Boolean,
     onToggleAmPm: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
@@ -811,7 +889,7 @@ private fun BloodPressureChartCard(
     val pmDiaAvg = days.mapNotNull { it.bpPmDiastolicAvg }.takeIf { it.isNotEmpty() }?.average()
 
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(
@@ -997,12 +1075,14 @@ private fun CompareAnyTwoChartCard(
     expanded: Boolean,
     primary: CompareMetric,
     overlay: CompareMetric,
-    availableMetrics: List<CompareMetric>,
-    correlationR: Double?,
+    compareCorrelation: PearsonCorrelationResult?,
     comparePairedCount: Int,
+    rankedPrimaryCandidates: List<CompareCandidate>,
+    rankedOverlayCandidates: List<CompareCandidate>,
     onToggleExpanded: () -> Unit,
     onSelectPrimary: (CompareMetric) -> Unit,
     onSelectOverlay: (CompareMetric) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
@@ -1010,7 +1090,7 @@ private fun CompareAnyTwoChartCard(
     var selectedIdx by remember(days.size, primary, overlay) { mutableStateOf<Int?>(null) }
 
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -1024,17 +1104,20 @@ private fun CompareAnyTwoChartCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Compare Any 2 Metrics", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = if (correlationR != null) {
-                            String.format(
+                        text = when {
+                            compareCorrelation != null -> String.format(
                                 Locale.US,
-                                "%s vs. %s · r = %+.2f (n=%d)",
+                                "%s vs. %s · r = %+.2f · %s (p=%.2f, n=%d)",
                                 primary.label,
                                 overlay.label,
-                                correlationR,
-                                comparePairedCount,
+                                compareCorrelation.r,
+                                compareCorrelation.confidence.label,
+                                compareCorrelation.pValue,
+                                compareCorrelation.n,
                             )
-                        } else {
-                            "Dual-axis overlay with Pearson correlation"
+                            primary != overlay && comparePairedCount > 0 ->
+                                "${primary.label} vs. ${overlay.label} · Low n (n=$comparePairedCount)"
+                            else -> "Dual-axis overlay with Pearson correlation"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1066,24 +1149,40 @@ private fun CompareAnyTwoChartCard(
                             onClick = { pickingPrimary = false },
                             label = { Text("B: ${overlay.label}", maxLines = 1) },
                         )
-                        correlationR?.let { r ->
-                            val badgeColor = when {
-                                abs(r) >= 0.5 -> RecoveryOptimal
-                                abs(r) >= 0.25 -> BodyFatAmber
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = badgeColor.copy(alpha = 0.14f),
-                            ) {
-                                Text(
-                                    text = String.format(Locale.US, "r = %+.2f (n=%d)", r, comparePairedCount),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = badgeColor,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
+                    }
+                    if (compareCorrelation != null) {
+                        val badgeColor = correlationConfidenceColor(compareCorrelation.confidence)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = badgeColor.copy(alpha = 0.14f),
+                        ) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "r = %+.2f · %s · p=%.2f (n=%d)",
+                                    compareCorrelation.r,
+                                    compareCorrelation.confidence.label,
+                                    compareCorrelation.pValue,
+                                    compareCorrelation.n,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    } else if (primary != overlay && comparePairedCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = FlagMuted.copy(alpha = 0.14f),
+                        ) {
+                            Text(
+                                text = "Low n (n=$comparePairedCount) — need ≥ 5 paired days",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FlagMuted,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
                         }
                     }
 
@@ -1177,12 +1276,24 @@ private fun CompareAnyTwoChartCard(
 
     pickingPrimary?.let { isPrimary ->
         val currentSelection = if (isPrimary) primary else overlay
+        val otherMetric = if (isPrimary) overlay else primary
+        val candidates = if (isPrimary) rankedPrimaryCandidates else rankedOverlayCandidates
         AlertDialog(
             onDismissRequest = { pickingPrimary = null },
-            title = { Text(if (isPrimary) "Select Metric A" else "Select Metric B") },
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(if (isPrimary) "Select Metric A" else "Select Metric B")
+                    Text(
+                        text = "Ranked by correlation with ${otherMetric.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    availableMetrics.forEach { metric ->
+                    candidates.forEach { candidate ->
+                        val metric = candidate.metric
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1190,7 +1301,7 @@ private fun CompareAnyTwoChartCard(
                                     if (isPrimary) onSelectPrimary(metric) else onSelectOverlay(metric)
                                     pickingPrimary = null
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(
@@ -1200,8 +1311,37 @@ private fun CompareAnyTwoChartCard(
                                     pickingPrimary = null
                                 },
                             )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = metric.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                            )
                             Spacer(Modifier.width(8.dp))
-                            Text(metric.label, style = MaterialTheme.typography.bodyMedium)
+                            val corr = candidate.correlation
+                            if (corr != null) {
+                                val badgeColor = correlationConfidenceColor(corr.confidence)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = badgeColor.copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        text = String.format(Locale.US, "r=%+.2f · %s", corr.r, corr.confidence.label),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = badgeColor,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            } else if (metric != otherMetric) {
+                                Text(
+                                    text = "Low n",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FlagMuted,
+                                )
+                            }
                         }
                     }
                 }
@@ -1211,6 +1351,12 @@ private fun CompareAnyTwoChartCard(
             },
         )
     }
+}
+
+private fun correlationConfidenceColor(confidence: ImpactConfidence): Color = when (confidence) {
+    ImpactConfidence.STRONG -> RecoveryOptimal
+    ImpactConfidence.LIKELY -> RecoveryModerate
+    ImpactConfidence.NOISE, ImpactConfidence.INSUFFICIENT -> FlagMuted
 }
 
 private fun DrawScope.drawBoundSeriesPath(

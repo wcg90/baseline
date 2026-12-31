@@ -80,7 +80,14 @@ data class ImpactAnalysisGroup(
     val baselineLabel: String,
     val buckets: List<ImpactBucket>,
     val pairedDaysCount: Int,
-)
+) {
+    val bestPValue: Double?
+        get() = buckets
+            .asSequence()
+            .filter { !it.isBaseline }
+            .mapNotNull { it.pValue?.takeIf { p -> p.isFinite() } }
+            .minOrNull()
+}
 
 data class SameDayMoodBucket(
     val id: String,
@@ -103,7 +110,14 @@ data class SameDayRecoveryMoodAnalysis(
     val baselineLabel: String,
     val buckets: List<SameDayMoodBucket>,
     val pairedDaysCount: Int,
-)
+) {
+    val bestPValue: Double?
+        get() = buckets
+            .asSequence()
+            .filter { !it.isBaseline }
+            .mapNotNull { it.pValue?.takeIf { p -> p.isFinite() } }
+            .minOrNull()
+}
 
 data class HabitBpBucket(
     val id: String,
@@ -150,10 +164,36 @@ data class HabitImpactResult(
     val isReady: Boolean
         get() = completedBucket.sampleCount >= minRequired &&
             notCompletedBucket.sampleCount >= minRequired
+
+    fun pValueFor(metric: HabitOutcomeMetric): Double? = when (metric) {
+        HabitOutcomeMetric.RECOVERY -> completedBucket.pValue
+        HabitOutcomeMetric.MOOD -> moodOutcome?.completedBucket?.pValue
+        HabitOutcomeMetric.BLOOD_PRESSURE -> bpOutcome?.completedBucket?.pValue
+    }?.takeIf { it.isFinite() }
+
+    fun sampleCountFor(metric: HabitOutcomeMetric): Int = when (metric) {
+        HabitOutcomeMetric.RECOVERY -> completedBucket.sampleCount + notCompletedBucket.sampleCount
+        HabitOutcomeMetric.MOOD -> moodOutcome?.let {
+            it.completedBucket.sampleCount + it.notCompletedBucket.sampleCount
+        } ?: 0
+        HabitOutcomeMetric.BLOOD_PRESSURE -> bpOutcome?.let {
+            it.completedBucket.sampleCount + it.notCompletedBucket.sampleCount
+        } ?: 0
+    }
 }
 
 data class HabitsImpactAnalysis(
     val readyHabits: List<HabitImpactResult>,
     val warmingUpHabits: List<HabitImpactResult>,
     val hiddenActiveCount: Int,
+)
+
+data class TopImpactFinding(
+    val targetKey: String,
+    val title: String,
+    val subtitle: String,
+    val deltaText: String,
+    val isPositive: Boolean,
+    val confidence: ImpactConfidence,
+    val pValue: Double,
 )

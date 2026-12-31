@@ -843,6 +843,7 @@ private fun HealthMonitorStrip(
                 }
                 Surface(
                     onClick = { onSelect(item.kind) },
+                    modifier = Modifier.animateItem(),
                     shape = RoundedCornerShape(18.dp),
                     color = badgeColor.copy(alpha = 0.12f),
                     tonalElevation = 1.dp,

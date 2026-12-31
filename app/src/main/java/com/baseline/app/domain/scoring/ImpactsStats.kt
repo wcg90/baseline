@@ -20,6 +20,13 @@ data class WelchTestResult(
     val confidence: ImpactConfidence,
 )
 
+data class PearsonCorrelationResult(
+    val r: Double,
+    val n: Int,
+    val pValue: Double,
+    val confidence: ImpactConfidence,
+)
+
 /**
  * Pure Kotlin statistical helpers for Impacts confidence badges and Trends correlations.
  */
@@ -112,6 +119,34 @@ object ImpactsStats {
         val denom = sqrt(denX * denY)
         if (denom <= 1e-12) return null
         return (num / denom).coerceIn(-1.0, 1.0)
+    }
+
+    /**
+     * Pearson correlation coefficient with exact two-tailed Student-t p-value
+     * (`df = n - 2`, using the identity `x = 1 - r^2` for `I_x(df/2, 1/2)`).
+     */
+    fun pearsonCorrelationTest(
+        xs: List<Double>,
+        ys: List<Double>,
+        minPairs: Int = 5,
+    ): PearsonCorrelationResult? {
+        if (xs.size != ys.size) return null
+        val pairs = xs.zip(ys).filter { it.first.isFinite() && it.second.isFinite() }
+        val n = pairs.size
+        if (n < minPairs || n < 3) return null
+        val r = pearsonCorrelation(pairs.map { it.first }, pairs.map { it.second }, minPairs) ?: return null
+        val oneMinusR2 = (1.0 - r * r).coerceIn(0.0, 1.0)
+        val pValue = if (oneMinusR2 <= 1e-12) {
+            0.0
+        } else {
+            regularizedIncompleteBeta(oneMinusR2, (n - 2).toDouble() / 2.0, 0.5).coerceIn(0.0, 1.0)
+        }
+        return PearsonCorrelationResult(
+            r = r,
+            n = n,
+            pValue = pValue,
+            confidence = confidenceForPValue(pValue),
+        )
     }
 
     private fun sampleVariance(values: List<Double>, mean: Double): Double {

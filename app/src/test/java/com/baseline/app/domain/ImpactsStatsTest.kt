@@ -102,4 +102,46 @@ class ImpactsStatsTest {
         assertNotNull(result.bpOutcome)
         assertTrue(result.bpOutcome!!.isReady)
     }
+
+    @Test
+    fun pearsonCorrelationTest_accountsForSampleSizeAndExtremeValues() {
+        // Strong linear trend with n=12 -> STRONG, p < 0.05
+        val strong = ImpactsStats.pearsonCorrelationTest(
+            xs = (1..12).map { it.toDouble() },
+            ys = listOf(1.1, 1.9, 3.2, 4.0, 4.8, 6.2, 6.9, 8.1, 8.8, 10.2, 11.1, 11.9),
+        )
+        assertNotNull(strong)
+        assertEquals(12, strong!!.n)
+        assertEquals(ImpactConfidence.STRONG, strong.confidence)
+        assertTrue(strong.pValue < 0.05)
+
+        // Moderate r (~0.50) with tiny n=5 -> NOISE, p >= 0.15
+        val smallSample = ImpactsStats.pearsonCorrelationTest(
+            xs = listOf(1.0, 2.0, 3.0, 4.0, 5.0),
+            ys = listOf(2.0, 1.0, 4.0, 3.0, 3.0),
+        )
+        assertNotNull(smallSample)
+        assertEquals(5, smallSample!!.n)
+        assertEquals(ImpactConfidence.NOISE, smallSample.confidence)
+        assertTrue(smallSample.pValue >= 0.15)
+
+        // Perfect linear relationship -> r = 1.0, p = 0.0, STRONG
+        val perfect = ImpactsStats.pearsonCorrelationTest(
+            xs = listOf(1.0, 2.0, 3.0, 4.0, 5.0),
+            ys = listOf(3.0, 6.0, 9.0, 12.0, 15.0),
+        )
+        assertNotNull(perfect)
+        assertEquals(1.0, perfect!!.r, 1e-6)
+        assertEquals(0.0, perfect.pValue, 1e-9)
+        assertEquals(ImpactConfidence.STRONG, perfect.confidence)
+
+        // Fewer than minPairs -> null
+        assertEquals(
+            null,
+            ImpactsStats.pearsonCorrelationTest(
+                xs = listOf(1.0, 2.0, 3.0, 4.0),
+                ys = listOf(2.0, 4.0, 6.0, 8.0),
+            ),
+        )
+    }
 }

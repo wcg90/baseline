@@ -1,9 +1,12 @@
 package com.baseline.app.ui.trends
 
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.TrendSection
 import com.baseline.app.domain.model.WeightUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -98,5 +101,58 @@ class TrendsSeriesAndMetricsTest {
         )
         assertEquals(9.0, CompareMetric.ACTIVE_HOURS.extract(day, WeightUnit.LBS, emptyMap(), emptyMap())!!, 1e-6)
         assertEquals(2.5, CompareMetric.LONGEST_SEDENTARY_HRS.extract(day, WeightUnit.LBS, emptyMap(), emptyMap())!!, 1e-6)
+    }
+
+    @Test
+    fun orderTrendSections_placesPopulatedBeforeCompareAndEmptyAtBottom() {
+        val days = listOf(
+            DailyMetricSnapshot(dateIso = "2026-10-01", sleepMinutes = 420, steps = 8000L),
+        )
+        val ordered = orderTrendSections(days)
+        assertEquals(
+            listOf(
+                TrendSection.SLEEP,
+                TrendSection.STRAIN,
+                TrendSection.COMPARE,
+                TrendSection.WEIGHT,
+                TrendSection.RECOVERY,
+                TrendSection.BLOOD_PRESSURE,
+            ),
+            ordered,
+        )
+    }
+
+    @Test
+    fun rankCompareCandidates_ordersByPValueThenAbsRWithNullLast() {
+        val series = mapOf(
+            CompareMetric.HRV to listOf(50.0, 52.0, 54.0, 56.0, 58.0, 60.0, 62.0, 64.0),
+            CompareMetric.RHR to listOf(64.0, 62.0, 60.0, 58.0, 56.0, 54.0, 52.0, 50.0), // perfect -1.0
+            CompareMetric.STEPS to listOf(4000.0, 9000.0, 5000.0, 8000.0, 6000.0, 7000.0, 5500.0, 6500.0), // noisy
+            CompareMetric.PROTEIN_G to listOf(100.0, null, null, null, 120.0, null, null, null), // low n
+        )
+        val ranked = rankCompareCandidates(
+            anchor = CompareMetric.HRV,
+            availableMetrics = listOf(
+                CompareMetric.HRV,
+                CompareMetric.PROTEIN_G,
+                CompareMetric.STEPS,
+                CompareMetric.RHR,
+            ),
+            seriesByMetric = series,
+        )
+        assertEquals(
+            listOf(
+                CompareMetric.RHR,
+                CompareMetric.STEPS,
+                CompareMetric.PROTEIN_G,
+                CompareMetric.HRV,
+            ),
+            ranked.map { it.metric },
+        )
+        assertNotNull(ranked[0].correlation)
+        assertNotNull(ranked[1].correlation)
+        assertTrue(ranked[0].correlation!!.pValue < ranked[1].correlation!!.pValue)
+        assertNull(ranked[2].correlation)
+        assertNull(ranked[3].correlation)
     }
 }

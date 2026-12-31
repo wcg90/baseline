@@ -1,10 +1,20 @@
 package com.baseline.app.domain
 
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.HabitBpBucket
+import com.baseline.app.domain.model.HabitBpOutcome
+import com.baseline.app.domain.model.HabitImpactResult
 import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.HabitLogDay
+import com.baseline.app.domain.model.HabitOutcomeMetric
+import com.baseline.app.domain.model.HabitsImpactAnalysis
+import com.baseline.app.domain.model.ImpactAnalysisGroup
+import com.baseline.app.domain.model.ImpactBucket
 import com.baseline.app.domain.model.ImpactCategory
 import com.baseline.app.domain.model.MoodDaySnapshot
+import com.baseline.app.domain.model.SameDayMoodBucket
+import com.baseline.app.domain.model.SameDayRecoveryMoodAnalysis
+import com.baseline.app.domain.scoring.ImpactConfidence
 import com.baseline.app.domain.scoring.ImpactsCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -590,5 +600,264 @@ class ImpactsCalculatorTest {
         assertEquals(5, low.sampleCount)
         assertEquals(5, steady.sampleCount)
         assertEquals(23.0, steady.deltaRecovery!!, 0.01)
+    }
+
+    @Test
+    fun analyze_sortsGroupsByBestPValueWithIncompleteLast() {
+        val base = LocalDate.of(2026, 10, 1)
+        // 13 days -> 12 D -> D+1 pairs (indices 0..11 predicting outcomes on indices 1..12).
+        // Alcohol: 0 drinks on days 0..9 (10 pairs), 1 drink on days 10..11 (2 pairs -> incomplete, pValue null).
+        // Activity: alternating active/rest with identical outcome distribution (noise, p >= 0.15).
+        // Caffeine: low (50mg) on days 0..5 -> high recovery (~80), high (250mg) on days 6..11 -> low recovery (~45) (strong, p < 0.05).
+        // Sleep timing: all on-time (0 late -> incomplete, pValue null) with 13 pairedDaysCount > Alcohol's 12.
+        val recoveries = listOf(
+            70.0, // day 0 (no D-1)
+            79.0, 81.0, 78.0, 82.0, 80.0, 80.0, // days 1..6 (preceded by caffeine low days 0..5)
+            44.0, 46.0, 43.0, 47.0, 45.0, 45.0, // days 7..12 (preceded by caffeine high days 6..11)
+        )
+        val days = (0..12).map { i ->
+            val d = base.plusDays(i.toLong())
+            // Make Activity orthogonal to Caffeine split so both active & rest get 3 high + 3 low outcomes.
+            val isActive = i in listOf(0, 1, 2, 6, 7, 8)
+            DailyMetricSnapshot(
+                dateIso = d.toString(),
+                alcoholDrinks = if (i in 10..11) 1.0 else 0.0,
+                steps = if (isActive) 12_000L else 3_000L,
+                caffeineMg = if (i in 0..5) 50.0 else 250.0,
+                sleepStartEpochMs = epoch(d.minusDays(1), 23, 0),
+                recoveryScore = recoveries[i],
+                hrvRmssdMs = recoveries[i],
+                restingHrBpm = if (recoveries[i] > 60.0) 52.0 else 60.0,
+                sleepMinutes = if (recoveries[i] > 60.0) 460 else 400,
+            )
+        }
+
+        val groups = ImpactsCalculator.analyze(days, zone)
+        val categories = groups.map { it.category }
+
+        val caffeineIdx = categories.indexOf(ImpactCategory.CAFFEINE)
+        val activityIdx = categories.indexOf(ImpactCategory.ACTIVITY)
+        val sleepTimingIdx = categories.indexOf(ImpactCategory.SLEEP_TIMING)
+        val alcoholIdx = categories.indexOf(ImpactCategory.ALCOHOL)
+
+        val caffeineP = groups[caffeineIdx].bestPValue
+        val activityP = groups[activityIdx].bestPValue
+        assertNotNull(caffeineP)
+        assertNotNull(activityP)
+        assertTrue(caffeineP!! < 0.05)
+        assertTrue(activityP!! >= 0.15)
+        assertNull(groups[sleepTimingIdx].bestPValue)
+        assertNull(groups[alcoholIdx].bestPValue)
+
+        // Strong effect first, noise next, incomplete last (higher pairedDaysCount first).
+        assertTrue(caffeineIdx < activityIdx)
+        assertTrue(activityIdx < sleepTimingIdx)
+        assertTrue(sleepTimingIdx < alcoholIdx)
+    }
+
+    @Test
+    fun sortGroupsByPValue_usesLowestComparisonPValueForMultiBucketGroup() {
+        val alcoholBuckets = listOf(
+            ImpactBucket(id = "alc_0", label = "0 drinks", sampleCount = 10, isBaseline = true),
+            ImpactBucket(id = "alc_1_2", label = "1–2 drinks", sampleCount = 3, isBaseline = false, pValue = null),
+            ImpactBucket(id = "alc_3_plus", label = "3+ drinks", sampleCount = 8, isBaseline = false, confidence = ImpactConfidence.STRONG, pValue = 0.01),
+        )
+        val alcoholGroup = ImpactAnalysisGroup(
+            category = ImpactCategory.ALCOHOL,
+            baselineLabel = "0 drinks",
+            buckets = alcoholBuckets,
+            pairedDaysCount = 21,
+        )
+        val noiseGroup = ImpactAnalysisGroup(
+            category = ImpactCategory.ACTIVITY,
+            baselineLabel = "Rest / Light",
+            buckets = listOf(
+                ImpactBucket(id = "act_rest", label = "Rest / Light", sampleCount = 10, isBaseline = true),
+                ImpactBucket(id = "act_high", label = "Workout / 10k+", sampleCount = 10, isBaseline = false, confidence = ImpactConfidence.NOISE, pValue = 0.50),
+            ),
+            pairedDaysCount = 20,
+        )
+
+        val sorted = ImpactsCalculator.sortGroupsByPValue(listOf(noiseGroup, alcoholGroup))
+        assertEquals(listOf(ImpactCategory.ALCOHOL, ImpactCategory.ACTIVITY), sorted.map { it.category })
+        assertEquals(0.01, sorted.first().bestPValue!!, 0.0001)
+        // Internal bucket order must stay untouched.
+        assertEquals(
+            listOf("alc_0", "alc_1_2", "alc_3_plus"),
+            sorted.first().buckets.map { it.id },
+        )
+    }
+
+    @Test
+    fun habitsNextDay_sortsReadyHabitsByPValueAndSupportsOutcomeSorting() {
+        val base = LocalDate.of(2026, 10, 1)
+        // D=0..19 predict D+1=1..20 (20 pairs): D=0..9 -> high recovery (~80), D=10..19 -> low recovery (~45).
+        val highSet = (0..9).toSet()
+        val recoveries = (0..20).map { i ->
+            when {
+                i == 0 -> 70.0
+                (i - 1) in highSet -> 79.0 + (i % 3)
+                else -> 44.0 + (i % 3)
+            }
+        }
+        val days = (0..20).map { i ->
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                recoveryScore = recoveries[i],
+                hrvRmssdMs = recoveries[i],
+            )
+        }
+        // Recovery separation:
+        //   Zeta  completed {0..9}         (10 high, 0 low -> strong)
+        //   Beta  completed {0..3, 10, 11} (4 high, 2 low -> intermediate)
+        //   Alpha completed {5..9, 15..19} (5 high, 5 low -> noise)
+        val zetaCompleted = (0..9).toSet()
+        val betaCompleted = setOf(0, 1, 2, 3, 10, 11)
+        val alphaCompleted = setOf(5, 6, 7, 8, 9, 15, 16, 17, 18, 19)
+
+        // Omit moods on D+1 for D in {0, 1, 2} so Beta has only 3 mood-paired completed days (< 5 -> null pValue),
+        // while Alpha has n=10 completed (high mood) vs n=7 not completed (low mood) -> strong,
+        // and Zeta has balanced high/low moods -> weak/noise.
+        val droppedMoodPrevDays = setOf(0, 1, 2)
+        val moods = (1..20).mapNotNull { i ->
+            val d = i - 1
+            if (d in droppedMoodPrevDays) return@mapNotNull null
+            val isHighMood = d in alphaCompleted
+            MoodDaySnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                avgPleasantness = if (isHighMood) 4.8 + (d % 2) * 0.4 else 2.0 + (d % 2) * 0.4,
+                avgEnergy = 3.5,
+                checkInCount = 1,
+                dominantQuadrant = if (isHighMood) "HIGH_PLEASANT" else "LOW_UNPLEASANT",
+                lowPleasantnessCount = if (isHighMood) 0 else 1,
+            )
+        }
+
+        val habits = listOf(
+            HabitInfo(1L, "Alpha", "YES_NO", "DAILY", false, base.toString()),
+            HabitInfo(2L, "Beta", "YES_NO", "DAILY", false, base.toString()),
+            HabitInfo(3L, "Zeta", "YES_NO", "DAILY", false, base.toString()),
+        )
+
+        val logs = mutableListOf<HabitLogDay>()
+        for (d in 0..19) {
+            val dateIso = base.plusDays(d.toLong()).toString()
+            logs.add(HabitLogDay(1L, dateIso, completed = d in alphaCompleted, value = 1.0))
+            logs.add(HabitLogDay(2L, dateIso, completed = d in betaCompleted, value = 1.0))
+            logs.add(HabitLogDay(3L, dateIso, completed = d in zetaCompleted, value = 1.0))
+        }
+        val exportMs = base.plusDays(20).atStartOfDay(zone).toInstant().toEpochMilli()
+
+        val result = ImpactsCalculator.analyzeHabitsNextDay(
+            days = days,
+            habits = habits,
+            habitLogs = logs,
+            backupExportedAtMs = exportMs,
+            zoneId = zone,
+            moods = moods,
+        )
+
+        // Default Recovery order: Zeta (strong) < Beta (moderate) < Alpha (noise)
+        assertEquals(listOf("Zeta", "Beta", "Alpha"), result.readyHabits.map { it.habit.name })
+        val recPs = result.readyHabits.map { it.pValueFor(HabitOutcomeMetric.RECOVERY)!! }
+        assertTrue(recPs[0] < recPs[1])
+        assertTrue(recPs[1] < recPs[2])
+
+        // Re-sorted by Mood: Alpha (strong) < Zeta (weak/noise) < Beta (incomplete / null)
+        val byMood = ImpactsCalculator.sortHabitsByPValue(result.readyHabits, HabitOutcomeMetric.MOOD)
+        assertEquals(listOf("Alpha", "Zeta", "Beta"), byMood.map { it.habit.name })
+        assertTrue(byMood[0].pValueFor(HabitOutcomeMetric.MOOD)!! < 0.05)
+        assertTrue(byMood[1].pValueFor(HabitOutcomeMetric.MOOD)!! > byMood[0].pValueFor(HabitOutcomeMetric.MOOD)!!)
+        assertNull(byMood[2].pValueFor(HabitOutcomeMetric.MOOD))
+    }
+
+    @Test
+    fun extractTopFindings_collectsOnlyStrongAndLikelyAcrossSectionsSortedByPValue() {
+        val coreStrong = ImpactAnalysisGroup(
+            category = ImpactCategory.ALCOHOL,
+            baselineLabel = "0 drinks",
+            buckets = listOf(
+                ImpactBucket(id = "alc_0", label = "0 drinks", sampleCount = 10, isBaseline = true),
+                ImpactBucket(
+                    id = "alc_3",
+                    label = "3+ drinks",
+                    sampleCount = 6,
+                    deltaRecovery = -18.0,
+                    confidence = ImpactConfidence.STRONG,
+                    pValue = 0.02,
+                ),
+            ),
+            pairedDaysCount = 16,
+        )
+        val coreNoise = ImpactAnalysisGroup(
+            category = ImpactCategory.ACTIVITY,
+            baselineLabel = "Rest",
+            buckets = listOf(
+                ImpactBucket(id = "rest", label = "Rest", sampleCount = 10, isBaseline = true),
+                ImpactBucket(
+                    id = "active",
+                    label = "Active",
+                    sampleCount = 10,
+                    deltaRecovery = 2.0,
+                    confidence = ImpactConfidence.NOISE,
+                    pValue = 0.45,
+                ),
+            ),
+            pairedDaysCount = 20,
+        )
+        val sameDayLikely = SameDayRecoveryMoodAnalysis(
+            baselineLabel = "High",
+            buckets = listOf(
+                SameDayMoodBucket(id = "h", label = "High", sampleCount = 10, isBaseline = true),
+                SameDayMoodBucket(
+                    id = "l",
+                    label = "Low (< 55%)",
+                    sampleCount = 8,
+                    deltaPleasantness = -0.65,
+                    confidence = ImpactConfidence.LIKELY,
+                    pValue = 0.08,
+                ),
+            ),
+            pairedDaysCount = 18,
+        )
+        val bpHabit = HabitImpactResult(
+            habit = HabitInfo(9L, "Walk", "YES_NO", "DAILY", false, "2026-10-01"),
+            notCompletedBucket = ImpactBucket(id = "n", label = "Not Completed", sampleCount = 10, isBaseline = true),
+            completedBucket = ImpactBucket(id = "y", label = "Completed", sampleCount = 10, isBaseline = false),
+            bpOutcome = HabitBpOutcome(
+                notCompletedBucket = HabitBpBucket(id = "bn", label = "Not Completed", sampleCount = 10, isBaseline = true),
+                completedBucket = HabitBpBucket(
+                    id = "by",
+                    label = "Completed",
+                    sampleCount = 10,
+                    deltaSystolic = -6.5,
+                    confidence = ImpactConfidence.STRONG,
+                    pValue = 0.01,
+                ),
+            ),
+        )
+        val insufficientHabit = HabitImpactResult(
+            habit = HabitInfo(10L, "Cold Plunge", "YES_NO", "DAILY", false, "2026-10-01"),
+            notCompletedBucket = ImpactBucket(id = "cn", label = "Not Completed", sampleCount = 2, isBaseline = true),
+            completedBucket = ImpactBucket(id = "cy", label = "Completed", sampleCount = 2, isBaseline = false),
+        )
+        val findings = ImpactsCalculator.extractTopFindings(
+            coreGroups = listOf(coreStrong, coreNoise),
+            moodNextDayGroup = null,
+            sameDayRecoveryMood = sameDayLikely,
+            habitsAnalysis = HabitsImpactAnalysis(
+                readyHabits = listOf(bpHabit, insufficientHabit),
+                warmingUpHabits = emptyList(),
+                hiddenActiveCount = 0,
+            ),
+            habitOutcome = HabitOutcomeMetric.BLOOD_PRESSURE,
+        )
+
+        assertEquals(listOf("habit_9", "ALCOHOL", "same_day_recovery_mood"), findings.map { it.targetKey })
+        assertTrue(findings[0].isPositive) // lower systolic BP is positive
+        assertEquals(false, findings[1].isPositive)
+        assertEquals(false, findings[2].isPositive)
+        assertTrue(findings[0].pValue < findings[1].pValue)
+        assertTrue(findings[1].pValue < findings[2].pValue)
     }
 }

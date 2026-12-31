@@ -17,6 +17,7 @@ import com.baseline.app.domain.scoring.BpSummaryCalculator
 import com.baseline.app.domain.scoring.BpTwoWindowSummary
 import com.baseline.app.domain.scoring.BpWindowSummary
 import com.baseline.app.domain.scoring.ImpactsStats
+import com.baseline.app.domain.scoring.PearsonCorrelationResult
 import com.baseline.app.domain.scoring.SleepDebtCalculator
 import com.baseline.app.ui.share.GeminiShareLauncher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.math.abs
 
 enum class TrendRange(val label: String, val days: Int) {
     D14("14D", 14),
@@ -117,6 +119,47 @@ enum class CompareMetric(val label: String, val unitSuffix: String) {
     }
 }
 
+data class CompareCandidate(
+    val metric: CompareMetric,
+    val correlation: PearsonCorrelationResult?,
+)
+
+fun rankCompareCandidates(
+    anchor: CompareMetric,
+    availableMetrics: List<CompareMetric>,
+    seriesByMetric: Map<CompareMetric, List<Double?>>,
+): List<CompareCandidate> {
+    val anchorSeries = seriesByMetric[anchor].orEmpty()
+    return availableMetrics.map { candidate ->
+        val corr = if (candidate == anchor) {
+            null
+        } else {
+            val candidateSeries = seriesByMetric[candidate].orEmpty()
+            val pairCount = minOf(anchorSeries.size, candidateSeries.size)
+            val xs = ArrayList<Double>()
+            val ys = ArrayList<Double>()
+            for (i in 0 until pairCount) {
+                val x = anchorSeries[i]
+                val y = candidateSeries[i]
+                if (x != null && y != null) {
+                    xs.add(x)
+                    ys.add(y)
+                }
+            }
+            ImpactsStats.pearsonCorrelationTest(xs, ys)
+        }
+        CompareCandidate(metric = candidate, correlation = corr)
+    }.sortedWith(
+        compareBy<CompareCandidate>(
+            { it.metric == anchor },
+            { it.correlation == null },
+            { it.correlation?.pValue ?: Double.POSITIVE_INFINITY },
+            { -(it.correlation?.r?.let(::abs) ?: -1.0) },
+            { it.metric.ordinal },
+        ),
+    )
+}
+
 data class TrendsUiState(
     val range: TrendRange = TrendRange.D30,
     val days: List<DailyMetricSnapshot> = emptyList(),
@@ -139,8 +182,11 @@ data class TrendsUiState(
     val comparePrimary: CompareMetric = CompareMetric.HRV,
     val compareOverlay: CompareMetric = CompareMetric.SLEEP_HOURS,
     val availableCompareMetrics: List<CompareMetric> = emptyList(),
+    val compareCorrelation: PearsonCorrelationResult? = null,
     val compareCorrelationR: Double? = null,
     val comparePairedCount: Int = 0,
+    val rankedPrimaryCandidates: List<CompareCandidate> = emptyList(),
+    val rankedOverlayCandidates: List<CompareCandidate> = emptyList(),
 )
 
 private data class TrendsControls(
@@ -227,6 +273,9 @@ class TrendsViewModel(
                 metric.extract(it, prefs.weightUnit, moodsByDate, habitsByDate, effectiveAlcoholStartDate) != null
             }
         }
+        val seriesByMetric = availableMetrics.associateWith { metric ->
+            slice.map { metric.extract(it, prefs.weightUnit, moodsByDate, habitsByDate, effectiveAlcoholStartDate) }
+        }
         val effectivePrimary = if (ctrl.comparePrimary in availableMetrics) {
             ctrl.comparePrimary
         } else {
@@ -239,19 +288,31 @@ class TrendsViewModel(
         }
         val pairedXs = ArrayList<Double>()
         val pairedYs = ArrayList<Double>()
-        for (d in slice) {
-            val x = effectivePrimary.extract(d, prefs.weightUnit, moodsByDate, habitsByDate, effectiveAlcoholStartDate)
-            val y = effectiveOverlay.extract(d, prefs.weightUnit, moodsByDate, habitsByDate, effectiveAlcoholStartDate)
+        val seriesA = seriesByMetric[effectivePrimary].orEmpty()
+        val seriesB = seriesByMetric[effectiveOverlay].orEmpty()
+        for (i in slice.indices) {
+            val x = seriesA.getOrNull(i)
+            val y = seriesB.getOrNull(i)
             if (x != null && y != null) {
                 pairedXs.add(x)
                 pairedYs.add(y)
             }
         }
-        val corr = if (effectivePrimary != effectiveOverlay) {
-            ImpactsStats.pearsonCorrelation(pairedXs, pairedYs)
+        val compareCorrelation = if (effectivePrimary != effectiveOverlay) {
+            ImpactsStats.pearsonCorrelationTest(pairedXs, pairedYs)
         } else {
             null
         }
+        val rankedPrimaryCandidates = rankCompareCandidates(
+            anchor = effectiveOverlay,
+            availableMetrics = availableMetrics,
+            seriesByMetric = seriesByMetric,
+        )
+        val rankedOverlayCandidates = rankCompareCandidates(
+            anchor = effectivePrimary,
+            availableMetrics = availableMetrics,
+            seriesByMetric = seriesByMetric,
+        )
 
         TrendsUiState(
             range = ctrl.range,
@@ -272,8 +333,11 @@ class TrendsViewModel(
             comparePrimary = effectivePrimary,
             compareOverlay = effectiveOverlay,
             availableCompareMetrics = availableMetrics,
-            compareCorrelationR = corr,
+            compareCorrelation = compareCorrelation,
+            compareCorrelationR = compareCorrelation?.r,
             comparePairedCount = pairedXs.size,
+            rankedPrimaryCandidates = rankedPrimaryCandidates,
+            rankedOverlayCandidates = rankedOverlayCandidates,
         )
     }.stateIn(
         scope = viewModelScope,

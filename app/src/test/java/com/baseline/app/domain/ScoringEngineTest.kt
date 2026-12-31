@@ -153,6 +153,43 @@ class ScoringEngineTest {
     }
 
     @Test
+    fun healthMonitor_sortsBySeverityAndPreservesCanonicalOrderForNormal() {
+        val history = buildHistory(
+            days = 30,
+            hrv = { i -> 60.0 + if (i % 2 == 0) 4.0 else -4.0 }, // mean=60, sd≈4.07
+            rhr = { i -> 55.0 + if (i % 2 == 0) 2.0 else -2.0 }, // mean=55, sd≈2.03
+            sleepMin = { i -> 450 + if (i % 2 == 0) 20 else -20 }, // mean=450, sd≈20.3
+            bpSys = { i -> 120.0 + if (i % 2 == 0) 4.0 else -4.0 }, // mean=120, sd≈4.07
+            bpDia = { i -> 78.0 + if (i % 2 == 0) 2.0 else -2.0 }, // mean=78, sd≈2.03
+            weightKg = { i -> 80.0 + if (i % 2 == 0) 0.5 else -0.5 }, // mean=80, sd≈0.51
+        )
+        val today = DailyMetricSnapshot(
+            dateIso = "2026-10-01",
+            hrvRmssdMs = 60.0,      // ~0.0 SD -> NORMAL (canonical ordinal 0)
+            restingHrBpm = 58.9,    // ~1.92 SD -> WATCH (higher |z|)
+            sleepMinutes = 390,     // ~-2.95 SD -> ALERT
+            bpSystolicAvg = 122.0,  // ~0.49 SD -> NORMAL (canonical ordinal 3)
+            bpDiastolicAvg = 78.0,  // ~0.0 SD -> NORMAL
+            ewmaWeightKg = 80.85,   // ~1.67 SD -> WATCH (lower |z|)
+            spo2Pct = 97.0,         // no history -> INSUFFICIENT_DATA (last)
+        )
+        val ordered = ScoringEngine.computeHealthMonitor(today, history)
+        assertEquals(
+            listOf(
+                HealthMonitorKind.SLEEP,
+                HealthMonitorKind.RHR,
+                HealthMonitorKind.WEIGHT,
+                HealthMonitorKind.HRV,
+                HealthMonitorKind.BLOOD_PRESSURE,
+                HealthMonitorKind.SPO2,
+            ),
+            ordered.map { it.kind },
+        )
+        assertEquals(HealthFlagLevel.ALERT, ordered.first().flag)
+        assertEquals(HealthFlagLevel.INSUFFICIENT_DATA, ordered.last().flag)
+    }
+
+    @Test
     fun strainScore_scalesTo90thPercentileDay() {
         val history = buildHistory(
             days = 20,

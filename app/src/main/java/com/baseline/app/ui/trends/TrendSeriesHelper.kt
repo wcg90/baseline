@@ -1,6 +1,7 @@
 package com.baseline.app.ui.trends
 
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.TrendSection
 
 data class SeriesPoint(
     val index: Int,
@@ -67,4 +68,42 @@ fun computeCompareAxisBounds(
     val lower = if (allowNegative) minVal - pad else (minVal - pad).coerceAtLeast(0.0)
     val upper = maxVal + pad
     return lower to upper
+}
+
+/**
+ * Returns whether the given [TrendSection] has at least one reading in [days].
+ */
+fun hasTrendDataInWindow(
+    section: TrendSection,
+    days: List<DailyMetricSnapshot>,
+): Boolean = when (section) {
+    TrendSection.WEIGHT -> days.any { it.weightKg != null || it.ewmaWeightKg != null }
+    TrendSection.RECOVERY -> days.any {
+        it.recoveryScore != null || it.hrvRmssdMs != null || it.restingHrBpm != null
+    }
+    TrendSection.SLEEP -> days.any { (it.sleepMinutes ?: 0) > 0 }
+    TrendSection.STRAIN -> days.any {
+        it.strainScore != null || it.steps != null || it.activeCaloriesKcal != null || it.activeHours != null
+    }
+    TrendSection.BLOOD_PRESSURE -> days.any {
+        it.bpSystolicAvg != null && it.bpDiastolicAvg != null
+    }
+    TrendSection.COMPARE -> days.isNotEmpty()
+}
+
+/**
+ * Orders trend sections so populated core charts come first, followed by Compare Any 2,
+ * with empty core cards tucked compactly at the bottom.
+ */
+fun orderTrendSections(days: List<DailyMetricSnapshot>): List<TrendSection> {
+    val core = listOf(
+        TrendSection.WEIGHT,
+        TrendSection.RECOVERY,
+        TrendSection.SLEEP,
+        TrendSection.STRAIN,
+        TrendSection.BLOOD_PRESSURE,
+    )
+    val populated = core.filter { hasTrendDataInWindow(it, days) }
+    val empty = core.filterNot { hasTrendDataInWindow(it, days) }
+    return populated + TrendSection.COMPARE + empty
 }
