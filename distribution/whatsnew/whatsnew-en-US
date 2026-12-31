@@ -1,3 +1,1 @@
-- Impacts now sort by p-value with a tappable Top Findings summary, muted noise deltas, collapsed warming-up cards, a "Significant only" filter, and smooth reorder animations.
-- Today's Health Monitor strip now surfaces Alert and Watch metrics first.
-- Trends moves empty charts into compact bottom cards and adds sample-size-aware significance badges and correlation-ranked metric pickers to Compare Any 2.
+- Impacts and Top Findings now group by confidence tier (Strong, Likely, Noise) and sort by largest absolute effect size within each tier so the biggest real effects appear first.

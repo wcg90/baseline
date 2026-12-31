@@ -127,12 +127,16 @@ data class ImpactsUiState(
 
 private sealed interface MoodCardItem {
     val key: String
+    val bestConfidence: ImpactConfidence
+    val bestImpactMagnitude: Double?
     val bestPValue: Double?
     val pairedDaysCount: Int
     val canonicalOrder: Int
 
     data class NextDay(val group: ImpactAnalysisGroup) : MoodCardItem {
         override val key: String = "mood_next_day"
+        override val bestConfidence: ImpactConfidence = group.bestConfidence
+        override val bestImpactMagnitude: Double? = group.bestImpactMagnitude
         override val bestPValue: Double? = group.bestPValue
         override val pairedDaysCount: Int = group.pairedDaysCount
         override val canonicalOrder: Int = 0
@@ -140,6 +144,8 @@ private sealed interface MoodCardItem {
 
     data class SameDay(val analysis: SameDayRecoveryMoodAnalysis) : MoodCardItem {
         override val key: String = "same_day_recovery_mood"
+        override val bestConfidence: ImpactConfidence = analysis.bestConfidence
+        override val bestImpactMagnitude: Double? = analysis.bestImpactMagnitude
         override val bestPValue: Double? = analysis.bestPValue
         override val pairedDaysCount: Int = analysis.pairedDaysCount
         override val canonicalOrder: Int = 1
@@ -361,7 +367,8 @@ fun ImpactsScreen(
             state.sameDayRecoveryMood?.let { add(MoodCardItem.SameDay(it)) }
         }.sortedWith(
             compareBy<MoodCardItem>(
-                { it.bestPValue == null },
+                { it.bestConfidence.ordinal },
+                { -(it.bestImpactMagnitude ?: -1.0) },
                 { it.bestPValue ?: Double.POSITIVE_INFINITY },
                 { -it.pairedDaysCount },
                 { it.canonicalOrder },
@@ -481,7 +488,7 @@ fun ImpactsScreen(
                         text = if (state.soberDaysOnly) {
                             "Excluding drinking & untracked days from non-Alcohol cards."
                         } else {
-                            "Sorted by p-value (strongest first)"
+                            "Sorted by confidence, then impact size"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (state.soberDaysOnly) {

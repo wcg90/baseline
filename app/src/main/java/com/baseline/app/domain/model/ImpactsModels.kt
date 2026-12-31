@@ -1,6 +1,7 @@
 package com.baseline.app.domain.model
 
 import com.baseline.app.domain.scoring.ImpactConfidence
+import kotlin.math.abs
 
 enum class ImpactsWindow(val label: String, val days: Int?) {
     D30("30D", 30),
@@ -73,6 +74,15 @@ data class ImpactBucket(
 ) {
     val isReady: Boolean
         get() = sampleCount >= minRequired
+
+    /** Normalized absolute effect size (roughly %-of-scale points) for sorting within a tier. */
+    val primaryImpactMagnitude: Double?
+        get() = when {
+            deltaRecovery != null && deltaRecovery.isFinite() -> abs(deltaRecovery)
+            deltaHrv != null && deltaHrv.isFinite() -> abs(deltaHrv)
+            deltaSleepMinutes != null && deltaSleepMinutes.isFinite() -> abs(deltaSleepMinutes) / 4.5
+            else -> null
+        }
 }
 
 data class ImpactAnalysisGroup(
@@ -87,6 +97,33 @@ data class ImpactAnalysisGroup(
             .filter { !it.isBaseline }
             .mapNotNull { it.pValue?.takeIf { p -> p.isFinite() } }
             .minOrNull()
+
+    val bestConfidence: ImpactConfidence
+        get() = buckets
+            .asSequence()
+            .filter { !it.isBaseline && it.pValue?.isFinite() == true }
+            .minByOrNull { it.confidence.ordinal }
+            ?.confidence
+            ?: ImpactConfidence.INSUFFICIENT
+
+    val bestTierBucket: ImpactBucket?
+        get() {
+            val tier = bestConfidence
+            if (tier == ImpactConfidence.INSUFFICIENT) return null
+            return buckets
+                .asSequence()
+                .filter { !it.isBaseline && it.pValue?.isFinite() == true && it.confidence == tier }
+                .sortedWith(
+                    compareBy<ImpactBucket>(
+                        { -(it.primaryImpactMagnitude ?: -1.0) },
+                        { it.pValue ?: Double.POSITIVE_INFINITY },
+                    ),
+                )
+                .firstOrNull()
+        }
+
+    val bestImpactMagnitude: Double?
+        get() = bestTierBucket?.primaryImpactMagnitude
 }
 
 data class SameDayMoodBucket(
@@ -104,6 +141,14 @@ data class SameDayMoodBucket(
 ) {
     val isReady: Boolean
         get() = sampleCount >= minRequired
+
+    /** Normalized absolute effect size (1–6 scale -> roughly %-of-scale points). */
+    val primaryImpactMagnitude: Double?
+        get() = when {
+            deltaPleasantness != null && deltaPleasantness.isFinite() -> abs(deltaPleasantness) * 20.0
+            deltaEnergy != null && deltaEnergy.isFinite() -> abs(deltaEnergy) * 20.0
+            else -> null
+        }
 }
 
 data class SameDayRecoveryMoodAnalysis(
@@ -117,6 +162,31 @@ data class SameDayRecoveryMoodAnalysis(
             .filter { !it.isBaseline }
             .mapNotNull { it.pValue?.takeIf { p -> p.isFinite() } }
             .minOrNull()
+
+    val bestConfidence: ImpactConfidence
+        get() = buckets
+            .asSequence()
+            .filter { !it.isBaseline && it.pValue?.isFinite() == true }
+            .minByOrNull { it.confidence.ordinal }
+            ?.confidence
+            ?: ImpactConfidence.INSUFFICIENT
+
+    val bestImpactMagnitude: Double?
+        get() {
+            val tier = bestConfidence
+            if (tier == ImpactConfidence.INSUFFICIENT) return null
+            return buckets
+                .asSequence()
+                .filter { !it.isBaseline && it.pValue?.isFinite() == true && it.confidence == tier }
+                .sortedWith(
+                    compareBy<SameDayMoodBucket>(
+                        { -(it.primaryImpactMagnitude ?: -1.0) },
+                        { it.pValue ?: Double.POSITIVE_INFINITY },
+                    ),
+                )
+                .firstOrNull()
+                ?.primaryImpactMagnitude
+        }
 }
 
 data class HabitBpBucket(
@@ -134,6 +204,14 @@ data class HabitBpBucket(
 ) {
     val isReady: Boolean
         get() = sampleCount >= minRequired
+
+    /** Normalized absolute effect size (mmHg -> roughly %-of-scale points). */
+    val primaryImpactMagnitude: Double?
+        get() = when {
+            deltaSystolic != null && deltaSystolic.isFinite() -> abs(deltaSystolic) * 2.0
+            deltaDiastolic != null && deltaDiastolic.isFinite() -> abs(deltaDiastolic) * 2.0
+            else -> null
+        }
 }
 
 data class HabitMoodOutcome(
@@ -171,6 +249,21 @@ data class HabitImpactResult(
         HabitOutcomeMetric.BLOOD_PRESSURE -> bpOutcome?.completedBucket?.pValue
     }?.takeIf { it.isFinite() }
 
+    fun confidenceFor(metric: HabitOutcomeMetric): ImpactConfidence {
+        if (pValueFor(metric) == null) return ImpactConfidence.INSUFFICIENT
+        return when (metric) {
+            HabitOutcomeMetric.RECOVERY -> completedBucket.confidence
+            HabitOutcomeMetric.MOOD -> moodOutcome?.completedBucket?.confidence ?: ImpactConfidence.INSUFFICIENT
+            HabitOutcomeMetric.BLOOD_PRESSURE -> bpOutcome?.completedBucket?.confidence ?: ImpactConfidence.INSUFFICIENT
+        }
+    }
+
+    fun impactMagnitudeFor(metric: HabitOutcomeMetric): Double? = when (metric) {
+        HabitOutcomeMetric.RECOVERY -> completedBucket.primaryImpactMagnitude
+        HabitOutcomeMetric.MOOD -> moodOutcome?.completedBucket?.primaryImpactMagnitude
+        HabitOutcomeMetric.BLOOD_PRESSURE -> bpOutcome?.completedBucket?.primaryImpactMagnitude
+    }
+
     fun sampleCountFor(metric: HabitOutcomeMetric): Int = when (metric) {
         HabitOutcomeMetric.RECOVERY -> completedBucket.sampleCount + notCompletedBucket.sampleCount
         HabitOutcomeMetric.MOOD -> moodOutcome?.let {
@@ -196,4 +289,5 @@ data class TopImpactFinding(
     val isPositive: Boolean,
     val confidence: ImpactConfidence,
     val pValue: Double,
+    val impactMagnitude: Double = 0.0,
 )

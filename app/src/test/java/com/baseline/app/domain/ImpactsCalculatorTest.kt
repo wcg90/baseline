@@ -3,6 +3,7 @@ package com.baseline.app.domain
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.HabitBpBucket
 import com.baseline.app.domain.model.HabitBpOutcome
+import com.baseline.app.domain.model.HabitMoodOutcome
 import com.baseline.app.domain.model.HabitImpactResult
 import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.HabitLogDay
@@ -853,11 +854,123 @@ class ImpactsCalculatorTest {
             habitOutcome = HabitOutcomeMetric.BLOOD_PRESSURE,
         )
 
-        assertEquals(listOf("habit_9", "ALCOHOL", "same_day_recovery_mood"), findings.map { it.targetKey })
-        assertTrue(findings[0].isPositive) // lower systolic BP is positive
-        assertEquals(false, findings[1].isPositive)
+        assertEquals(listOf("ALCOHOL", "habit_9", "same_day_recovery_mood"), findings.map { it.targetKey })
+        assertEquals(false, findings[0].isPositive)
+        assertTrue(findings[1].isPositive) // lower systolic BP is positive
         assertEquals(false, findings[2].isPositive)
-        assertTrue(findings[0].pValue < findings[1].pValue)
-        assertTrue(findings[1].pValue < findings[2].pValue)
+        assertEquals(ImpactConfidence.STRONG, findings[0].confidence)
+        assertEquals(ImpactConfidence.STRONG, findings[1].confidence)
+        assertEquals(ImpactConfidence.LIKELY, findings[2].confidence)
+        assertTrue(findings[0].impactMagnitude > findings[1].impactMagnitude)
+    }
+
+    @Test
+    fun sortGroupsByPValue_tiersByConfidenceAndSortsByAbsoluteImpactWithinTier() {
+        fun singleComparisonGroup(
+            category: ImpactCategory,
+            deltaRecovery: Double?,
+            confidence: ImpactConfidence,
+            pValue: Double?,
+        ) = ImpactAnalysisGroup(
+            category = category,
+            baselineLabel = "Base",
+            buckets = listOf(
+                ImpactBucket(id = "base", label = "Base", sampleCount = 10, isBaseline = true),
+                ImpactBucket(
+                    id = "comp",
+                    label = "Comp",
+                    sampleCount = if (pValue != null) 10 else 2,
+                    deltaRecovery = deltaRecovery,
+                    confidence = confidence,
+                    pValue = pValue,
+                ),
+            ),
+            pairedDaysCount = if (pValue != null) 20 else 12,
+        )
+
+        val strongBig = singleComparisonGroup(ImpactCategory.ALCOHOL, -22.0, ImpactConfidence.STRONG, 0.03)
+        val strongSmall = singleComparisonGroup(ImpactCategory.ACTIVITY, 4.0, ImpactConfidence.STRONG, 0.001)
+        val likelyHuge = singleComparisonGroup(ImpactCategory.CAFFEINE, -28.0, ImpactConfidence.LIKELY, 0.07)
+        val noiseBig = singleComparisonGroup(ImpactCategory.PROTEIN, -15.0, ImpactConfidence.NOISE, 0.40)
+        val noiseSmall = singleComparisonGroup(ImpactCategory.SLEEP_TIMING, 2.0, ImpactConfidence.NOISE, 0.20)
+        val insufficient = singleComparisonGroup(ImpactCategory.HIGH_STRAIN, null, ImpactConfidence.INSUFFICIENT, null)
+
+        val sorted = ImpactsCalculator.sortGroupsByPValue(
+            listOf(insufficient, noiseSmall, likelyHuge, strongSmall, noiseBig, strongBig),
+        )
+        assertEquals(
+            listOf(
+                ImpactCategory.ALCOHOL,     // STRONG, |-22|
+                ImpactCategory.ACTIVITY,    // STRONG, |+4|
+                ImpactCategory.CAFFEINE,    // LIKELY, |-28|
+                ImpactCategory.PROTEIN,     // NOISE, |-15|
+                ImpactCategory.SLEEP_TIMING,// NOISE, |+2|
+                ImpactCategory.HIGH_STRAIN, // INSUFFICIENT
+            ),
+            sorted.map { it.category },
+        )
+    }
+
+    @Test
+    fun sortHabitsByPValue_sortsByAbsoluteImpactWithinConfidenceTierForEachOutcome() {
+        fun habit(
+            id: Long,
+            name: String,
+            recDelta: Double,
+            recP: Double,
+            moodDelta: Double,
+            moodP: Double,
+            sysDelta: Double,
+            bpP: Double,
+        ) = HabitImpactResult(
+            habit = HabitInfo(id, name, "YES_NO", "DAILY", false, "2026-10-01"),
+            notCompletedBucket = ImpactBucket(id = "n$id", label = "Not Completed", sampleCount = 10, isBaseline = true),
+            completedBucket = ImpactBucket(
+                id = "y$id",
+                label = "Completed",
+                sampleCount = 10,
+                deltaRecovery = recDelta,
+                confidence = ImpactConfidence.STRONG,
+                pValue = recP,
+            ),
+            moodOutcome = HabitMoodOutcome(
+                notCompletedBucket = SameDayMoodBucket(id = "mn$id", label = "Not Completed", sampleCount = 10, isBaseline = true),
+                completedBucket = SameDayMoodBucket(
+                    id = "my$id",
+                    label = "Completed",
+                    sampleCount = 10,
+                    deltaPleasantness = moodDelta,
+                    confidence = ImpactConfidence.STRONG,
+                    pValue = moodP,
+                ),
+            ),
+            bpOutcome = HabitBpOutcome(
+                notCompletedBucket = HabitBpBucket(id = "bn$id", label = "Not Completed", sampleCount = 10, isBaseline = true),
+                completedBucket = HabitBpBucket(
+                    id = "by$id",
+                    label = "Completed",
+                    sampleCount = 10,
+                    deltaSystolic = sysDelta,
+                    confidence = ImpactConfidence.STRONG,
+                    pValue = bpP,
+                ),
+            ),
+        )
+
+        val h1 = habit(1L, "SmallRecBigMood", recDelta = 5.0, recP = 0.001, moodDelta = 1.4, moodP = 0.04, sysDelta = -3.0, bpP = 0.002)
+        val h2 = habit(2L, "BigRecSmallMood", recDelta = -18.0, recP = 0.03, moodDelta = 0.3, moodP = 0.001, sysDelta = -11.0, bpP = 0.02)
+
+        assertEquals(
+            listOf("BigRecSmallMood", "SmallRecBigMood"),
+            ImpactsCalculator.sortHabitsByPValue(listOf(h1, h2), HabitOutcomeMetric.RECOVERY).map { it.habit.name },
+        )
+        assertEquals(
+            listOf("SmallRecBigMood", "BigRecSmallMood"),
+            ImpactsCalculator.sortHabitsByPValue(listOf(h1, h2), HabitOutcomeMetric.MOOD).map { it.habit.name },
+        )
+        assertEquals(
+            listOf("BigRecSmallMood", "SmallRecBigMood"),
+            ImpactsCalculator.sortHabitsByPValue(listOf(h1, h2), HabitOutcomeMetric.BLOOD_PRESSURE).map { it.habit.name },
+        )
     }
 }

@@ -90,7 +90,8 @@ object ImpactsCalculator {
     fun sortGroupsByPValue(groups: List<ImpactAnalysisGroup>): List<ImpactAnalysisGroup> =
         groups.sortedWith(
             compareBy<ImpactAnalysisGroup>(
-                { it.bestPValue == null },
+                { it.bestConfidence.ordinal },
+                { -(it.bestImpactMagnitude ?: -1.0) },
                 { it.bestPValue ?: Double.POSITIVE_INFINITY },
                 { -it.pairedDaysCount },
                 { it.category.ordinal },
@@ -102,7 +103,8 @@ object ImpactsCalculator {
         outcomeMetric: HabitOutcomeMetric = HabitOutcomeMetric.RECOVERY,
     ): List<HabitImpactResult> = habits.sortedWith(
         compareBy<HabitImpactResult>(
-            { it.pValueFor(outcomeMetric) == null },
+            { it.confidenceFor(outcomeMetric).ordinal },
+            { -(it.impactMagnitudeFor(outcomeMetric) ?: -1.0) },
             { it.pValueFor(outcomeMetric) ?: Double.POSITIVE_INFINITY },
             { -it.sampleCountFor(outcomeMetric) },
             { it.habit.name.lowercase(Locale.US) },
@@ -129,10 +131,21 @@ object ImpactsCalculator {
             )?.let(::add)
         }
         if (sameDayRecoveryMood != null) {
-            val best = sameDayRecoveryMood.buckets
-                .asSequence()
-                .filter { !it.isBaseline && it.confidence.isActionableSignal() && it.pValue?.isFinite() == true }
-                .minByOrNull { it.pValue!! }
+            val tier = sameDayRecoveryMood.bestConfidence
+            val best = if (tier.isActionableSignal()) {
+                sameDayRecoveryMood.buckets
+                    .asSequence()
+                    .filter { !it.isBaseline && it.confidence == tier && it.pValue?.isFinite() == true }
+                    .sortedWith(
+                        compareBy<SameDayMoodBucket>(
+                            { -(it.primaryImpactMagnitude ?: -1.0) },
+                            { it.pValue ?: Double.POSITIVE_INFINITY },
+                        ),
+                    )
+                    .firstOrNull()
+            } else {
+                null
+            }
             val delta = best?.deltaPleasantness
             if (best != null && delta != null) {
                 add(
@@ -144,6 +157,7 @@ object ImpactsCalculator {
                         isPositive = delta > 0.0,
                         confidence = best.confidence,
                         pValue = best.pValue!!,
+                        impactMagnitude = best.primaryImpactMagnitude ?: 0.0,
                     ),
                 )
             }
@@ -164,6 +178,7 @@ object ImpactsCalculator {
                             isPositive = isPositive,
                             confidence = b.confidence,
                             pValue = p,
+                            impactMagnitude = b.primaryImpactMagnitude ?: 0.0,
                         ),
                     )
                 }
@@ -181,6 +196,7 @@ object ImpactsCalculator {
                             isPositive = delta > 0.0,
                             confidence = b.confidence,
                             pValue = p,
+                            impactMagnitude = b.primaryImpactMagnitude ?: 0.0,
                         ),
                     )
                 }
@@ -198,6 +214,7 @@ object ImpactsCalculator {
                             isPositive = delta < 0.0,
                             confidence = b.confidence,
                             pValue = p,
+                            impactMagnitude = b.primaryImpactMagnitude ?: 0.0,
                         ),
                     )
                 }
@@ -205,6 +222,8 @@ object ImpactsCalculator {
         }
     }.sortedWith(
         compareBy<TopImpactFinding>(
+            { it.confidence.ordinal },
+            { -it.impactMagnitude },
             { it.pValue },
             { it.title.lowercase(Locale.US) },
         ),
@@ -214,10 +233,7 @@ object ImpactsCalculator {
         group: ImpactAnalysisGroup,
         targetKey: String,
     ): TopImpactFinding? {
-        val best = group.buckets
-            .asSequence()
-            .filter { !it.isBaseline && it.confidence.isActionableSignal() && it.pValue?.isFinite() == true }
-            .minByOrNull { it.pValue!! } ?: return null
+        val best = group.bestTierBucket?.takeIf { it.confidence.isActionableSignal() } ?: return null
         val (deltaText, isPositive) = formatPrimaryImpactDelta(best) ?: return null
         return TopImpactFinding(
             targetKey = targetKey,
@@ -227,6 +243,7 @@ object ImpactsCalculator {
             isPositive = isPositive,
             confidence = best.confidence,
             pValue = best.pValue!!,
+            impactMagnitude = best.primaryImpactMagnitude ?: 0.0,
         )
     }
 
