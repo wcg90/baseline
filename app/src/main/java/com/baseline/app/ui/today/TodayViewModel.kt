@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.baseline.app.data.ai.MorningBriefAiRepository
 import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.bridge.ExternalBridgeHealth
+import com.baseline.app.data.calendar.WorkdayRepository
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.health.HealthConnectStatus
@@ -21,6 +22,7 @@ import com.baseline.app.domain.model.StrainTargetBand
 import com.baseline.app.domain.model.TodayDetailBundle
 import com.baseline.app.domain.model.WeightTrendSummary
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.model.WorkdayDay
 import com.baseline.app.domain.scoring.RollingStats
 import com.baseline.app.domain.scoring.ScoringEngine
 import com.baseline.app.domain.scoring.SleepDebtCalculator
@@ -64,6 +66,9 @@ data class TodayUiState(
     val lastError: String? = null,
     val bridgeAlerts: List<ExternalBridgeHealth> = emptyList(),
     val morningBriefInsight: MorningBriefInsight? = null,
+    val hasWorkdayTracking: Boolean = false,
+    val workdayCalendarEnabled: Boolean = false,
+    val selectedDateWorkday: WorkdayDay? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,6 +77,7 @@ class TodayViewModel(
     private val preferencesRepository: BaselinePreferencesRepository,
     private val healthConnectManager: HealthConnectManager,
     private val morningBriefAiRepository: MorningBriefAiRepository,
+    private val workdayRepository: WorkdayRepository,
 ) : ViewModel() {
 
     private val hcStatus = MutableStateFlow(
@@ -193,13 +199,33 @@ class TodayViewModel(
     val uiState: StateFlow<TodayUiState> = combine(
         coreUiFlow,
         insightForSelectedDateFlow,
-    ) { core, insight ->
-        core.copy(morningBriefInsight = insight)
+        workdayRepository.workdaysByDateFlow,
+        preferencesRepository.preferencesFlow,
+    ) { core, insight, workdaysByDate, prefs ->
+        val hasWorkdayTracking = prefs.workdayCalendarEnabled || workdaysByDate.isNotEmpty()
+        core.copy(
+            morningBriefInsight = insight,
+            hasWorkdayTracking = hasWorkdayTracking,
+            workdayCalendarEnabled = prefs.workdayCalendarEnabled,
+            selectedDateWorkday = workdaysByDate[core.selectedDate.toString()],
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = TodayUiState(),
     )
+
+    fun setWorkdayOverride(dateIso: String, isWorkday: Boolean) {
+        viewModelScope.launch {
+            workdayRepository.setManualOverride(dateIso, isWorkday)
+        }
+    }
+
+    fun clearWorkdayOverride(dateIso: String) {
+        viewModelScope.launch {
+            workdayRepository.clearManualOverride(dateIso)
+        }
+    }
 
     fun stepDate(deltaDays: Int) {
         val current = uiState.value

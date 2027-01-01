@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.baseline.app.data.bridge.ExternalBridgeRepository
+import com.baseline.app.data.calendar.WorkdayRepository
 import com.baseline.app.data.local.MorningBriefInsightDao
 import com.baseline.app.data.local.MorningBriefInsightEntity
 import com.baseline.app.data.preferences.BaselinePreferences
@@ -33,6 +34,7 @@ class MorningBriefAiRepository(
     private val externalBridgeRepository: ExternalBridgeRepository,
     private val preferencesRepository: BaselinePreferencesRepository,
     private val restClient: GeminiRestClient = GeminiRestClient(),
+    private val workdayRepository: WorkdayRepository? = null,
     private val isOnline: () -> Boolean = { hasValidatedInternet(context.applicationContext) },
 ) {
     private val generationMutex = Mutex()
@@ -81,6 +83,9 @@ class MorningBriefAiRepository(
             } else {
                 emptyList()
             }
+            val workdaysByDate = workdayRepository?.let {
+                runCatching { it.getWorkdayFlagsByDate() }.getOrDefault(emptyMap())
+            }.orEmpty()
 
             val promptContext = MorningBriefPromptContext(
                 referenceDate = referenceDate,
@@ -94,6 +99,7 @@ class MorningBriefAiRepository(
                 regimenLinked = regimenLinked,
                 habits = habits,
                 habitLogs = habitLogs,
+                workdaysByDate = workdaysByDate,
             )
             val summaryJson = MorningBriefPromptBuilder.buildSummaryJson(promptContext)
             val userInput = MorningBriefPromptBuilder.buildUserInput(summaryJson)

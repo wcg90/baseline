@@ -120,4 +120,29 @@ class GeminiCsvExportTest {
         assertTrue(row[header.indexOf("sleep_rem_hours")] == "1.50")
         assertTrue(row[header.indexOf("sleep_deep_hours")] == "1.25")
     }
+
+    @Test
+    fun csv_includesIsWorkdayColumnWhenLinked() {
+        val threeDays = listOf(
+            DailyMetricSnapshot(dateIso = "2026-12-18", recoveryScore = 70.0),
+            DailyMetricSnapshot(dateIso = "2026-12-19", recoveryScore = 71.0),
+            DailyMetricSnapshot(dateIso = "2026-12-20", recoveryScore = 72.0),
+        )
+        val ctx = ExternalCsvContext(
+            workdayLinked = true,
+            workdaysByDate = mapOf(
+                "2026-12-18" to true,
+                "2026-12-19" to false,
+                // 2026-12-20 unknown -> blank
+            ),
+        )
+        val csv = GeminiShareLauncher.buildCsvPrompt(threeDays, GeminiExportRange.D30, ctx)
+        val header = csv.lines().first { it.startsWith("date,") }.split(",")
+        val rows = csv.lines().filter { it.startsWith("2026-12-") }.map { it.split(",") }
+        val idx = header.indexOf("is_workday")
+        assertTrue(idx >= 0)
+        assertTrue(rows[0][idx] == "1")
+        assertTrue(rows[1][idx] == "0")
+        assertTrue(rows[2][idx].isEmpty())
+    }
 }

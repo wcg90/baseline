@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.baseline.app.data.bridge.ExternalBridgeRepository
+import com.baseline.app.data.calendar.WorkdayRepository
 import com.baseline.app.data.local.AiInsightCacheDao
 import com.baseline.app.data.local.AiInsightCacheEntity
 import com.baseline.app.data.preferences.BaselinePreferences
@@ -38,6 +39,7 @@ class AiInsightsRepository(
     private val externalBridgeRepository: ExternalBridgeRepository,
     private val preferencesRepository: BaselinePreferencesRepository,
     private val restClient: GeminiRestClient = GeminiRestClient(),
+    private val workdayRepository: WorkdayRepository? = null,
     private val isOnline: () -> Boolean = { hasValidatedInternet(context.applicationContext) },
 ) {
     private val weeklyMutex = Mutex()
@@ -174,6 +176,9 @@ class AiInsightsRepository(
             } else {
                 emptyList()
             }
+            val workdaysByDate = workdayRepository?.let {
+                runCatching { it.getWorkdayFlagsByDate() }.getOrDefault(emptyMap())
+            }.orEmpty()
 
             val summaryJson = AiInsightsPromptBuilder.buildWeeklyRecapJson(
                 weekKey = weekKey,
@@ -188,6 +193,7 @@ class AiInsightsRepository(
                 regimenLinked = regimenLinked,
                 habits = habits,
                 habitLogs = habitLogs,
+                workdaysByDate = workdaysByDate,
             )
 
             val selectedModel = prefs.geminiModel

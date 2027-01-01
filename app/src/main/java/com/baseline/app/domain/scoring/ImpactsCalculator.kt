@@ -17,6 +17,7 @@ import com.baseline.app.domain.model.MoodDaySnapshot
 import com.baseline.app.domain.model.SameDayMoodBucket
 import com.baseline.app.domain.model.SameDayRecoveryMoodAnalysis
 import com.baseline.app.domain.model.TopImpactFinding
+import com.baseline.app.domain.model.WorkdayFilter
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -48,6 +49,8 @@ object ImpactsCalculator {
         excludeAlcoholConfounders: Boolean = false,
         sleepTargetMinutes: Int = SleepDebtCalculator.DEFAULT_TARGET_MINUTES,
         alcoholTrackingStartDate: LocalDate? = null,
+        workdaysByDate: Map<String, Boolean> = emptyMap(),
+        workdayFilter: WorkdayFilter = WorkdayFilter.ALL,
     ): List<ImpactAnalysisGroup> {
         val sorted = days.sortedBy { it.date }
         val byDate = sorted.associateBy { it.date }
@@ -56,13 +59,13 @@ object ImpactsCalculator {
         return sortGroupsByPValue(
             buildList {
                 // Alcohol card is ALWAYS computed on all days (never filtered by Sober Days Only).
-                add(analyzeAlcohol(sorted, byDate, minBucketSize, resolvedAlcoholStart))
-                add(analyzeActivity(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                add(analyzeAlcohol(sorted, byDate, minBucketSize, resolvedAlcoholStart, workdaysByDate, workdayFilter))
+                add(analyzeActivity(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart, workdaysByDate, workdayFilter))
                 if (sorted.any { it.activeHours != null }) {
-                    add(analyzeMovementRhythm(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                    add(analyzeMovementRhythm(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart, workdaysByDate, workdayFilter))
                 }
                 if (sorted.any { it.strainScore != null }) {
-                    add(analyzeHighStrain(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                    add(analyzeHighStrain(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart, workdaysByDate, workdayFilter))
                 }
                 if (sorted.any { (it.sleepMinutes ?: 0) > 0 }) {
                     add(
@@ -73,15 +76,17 @@ object ImpactsCalculator {
                             excludeAlcoholConfounders = excludeAlcoholConfounders,
                             sleepTargetMinutes = sleepTargetMinutes,
                             alcoholTrackingStartDate = resolvedAlcoholStart,
+                            workdaysByDate = workdaysByDate,
+                            workdayFilter = workdayFilter,
                         ),
                     )
                 }
-                add(analyzeSleepTiming(sorted, byDate, zoneId, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                add(analyzeSleepTiming(sorted, byDate, zoneId, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart, workdaysByDate, workdayFilter))
                 if (sorted.any { it.caffeineMg != null }) {
-                    add(analyzeCaffeine(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                    add(analyzeCaffeine(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart, workdaysByDate, workdayFilter))
                 }
                 if (sorted.any { it.nutritionProteinGrams != null }) {
-                    add(analyzeProtein(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
+                    add(analyzeProtein(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart, workdaysByDate, workdayFilter))
                 }
                 if (sorted.any { (it.sleepMinutes ?: 0) > 0 }) {
                     add(
@@ -92,6 +97,8 @@ object ImpactsCalculator {
                             excludeAlcoholConfounders = excludeAlcoholConfounders,
                             sleepTargetMinutes = sleepTargetMinutes,
                             alcoholTrackingStartDate = resolvedAlcoholStart,
+                            workdaysByDate = workdaysByDate,
+                            workdayFilter = workdayFilter,
                         ),
                     )
                 }
@@ -103,11 +110,18 @@ object ImpactsCalculator {
                             minBucketSize = minBucketSize,
                             excludeAlcoholConfounders = excludeAlcoholConfounders,
                             alcoholTrackingStartDate = resolvedAlcoholStart,
+                            workdaysByDate = workdaysByDate,
+                            workdayFilter = workdayFilter,
                         ),
                     )
                 }
                 if (resolvedAlcoholStart != null) {
-                    add(analyzeAlcohol48hTail(sorted, byDate, minBucketSize, resolvedAlcoholStart))
+                    add(analyzeAlcohol48hTail(sorted, byDate, minBucketSize, resolvedAlcoholStart, workdaysByDate, workdayFilter))
+                }
+                if (workdaysByDate.isNotEmpty()) {
+                    // Workday cards are NEVER filtered by workdayFilter, but DO respect Sober Days Only.
+                    add(analyzeWorkdayNextDay(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart, workdaysByDate))
+                    add(analyzeNightBeforeWork(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart, workdaysByDate))
                 }
             },
         )
@@ -143,6 +157,7 @@ object ImpactsCalculator {
         sameDayRecoveryMood: SameDayRecoveryMoodAnalysis?,
         habitsAnalysis: HabitsImpactAnalysis?,
         habitOutcome: HabitOutcomeMetric,
+        workdaySameDayMood: SameDayRecoveryMoodAnalysis? = null,
     ): List<TopImpactFinding> = buildList {
         for (group in coreGroups) {
             findingFromGroup(
@@ -157,36 +172,18 @@ object ImpactsCalculator {
             )?.let(::add)
         }
         if (sameDayRecoveryMood != null) {
-            val tier = sameDayRecoveryMood.bestConfidence
-            val best = if (tier.isActionableSignal()) {
-                sameDayRecoveryMood.buckets
-                    .asSequence()
-                    .filter { !it.isBaseline && it.confidence == tier && it.pValue?.isFinite() == true }
-                    .sortedWith(
-                        compareBy<SameDayMoodBucket>(
-                            { -(it.primaryImpactMagnitude ?: -1.0) },
-                            { it.pValue ?: Double.POSITIVE_INFINITY },
-                        ),
-                    )
-                    .firstOrNull()
-            } else {
-                null
-            }
-            val delta = best?.deltaPleasantness
-            if (best != null && delta != null) {
-                add(
-                    TopImpactFinding(
-                        targetKey = "same_day_recovery_mood",
-                        title = "Recovery → Mood",
-                        subtitle = best.label,
-                        deltaText = "${UnitConverter.formatSigned(delta, 2)} mood",
-                        isPositive = delta > 0.0,
-                        confidence = best.confidence,
-                        pValue = best.pValue!!,
-                        impactMagnitude = best.primaryImpactMagnitude ?: 0.0,
-                    ),
-                )
-            }
+            findingFromMoodAnalysis(
+                analysis = sameDayRecoveryMood,
+                targetKey = "same_day_recovery_mood",
+                title = "Recovery → Mood",
+            )?.let(::add)
+        }
+        if (workdaySameDayMood != null) {
+            findingFromMoodAnalysis(
+                analysis = workdaySameDayMood,
+                targetKey = "workday_same_day_mood",
+                title = "Workday → Mood",
+            )?.let(::add)
         }
         for (habit in habitsAnalysis?.readyHabits.orEmpty()) {
             when (habitOutcome) {
@@ -288,6 +285,39 @@ object ImpactsCalculator {
         else -> null
     }
 
+    private fun findingFromMoodAnalysis(
+        analysis: SameDayRecoveryMoodAnalysis,
+        targetKey: String,
+        title: String,
+    ): TopImpactFinding? {
+        val tier = analysis.bestConfidence
+        val best = if (tier.isActionableSignal()) {
+            analysis.buckets
+                .asSequence()
+                .filter { !it.isBaseline && it.confidence == tier && it.pValue?.isFinite() == true }
+                .sortedWith(
+                    compareBy<SameDayMoodBucket>(
+                        { -(it.primaryImpactMagnitude ?: -1.0) },
+                        { it.pValue ?: Double.POSITIVE_INFINITY },
+                    ),
+                )
+                .firstOrNull()
+        } else {
+            null
+        }
+        val delta = best?.deltaPleasantness ?: return null
+        return TopImpactFinding(
+            targetKey = targetKey,
+            title = title,
+            subtitle = best.label,
+            deltaText = "${UnitConverter.formatSigned(delta, 2)} mood",
+            isPositive = delta > 0.0,
+            confidence = best.confidence,
+            pValue = best.pValue!!,
+            impactMagnitude = best.primaryImpactMagnitude ?: 0.0,
+        )
+    }
+
     private fun ImpactConfidence.isActionableSignal(): Boolean =
         this == ImpactConfidence.STRONG || this == ImpactConfidence.LIKELY
 
@@ -301,6 +331,8 @@ object ImpactsCalculator {
         minBucketSize: Int = MIN_BUCKET_SIZE,
         excludeAlcoholConfounders: Boolean = false,
         alcoholTrackingStartDate: LocalDate? = null,
+        workdaysByDate: Map<String, Boolean> = emptyMap(),
+        workdayFilter: WorkdayFilter = WorkdayFilter.ALL,
     ): ImpactAnalysisGroup {
         val byDate = days.associateBy { it.date }
         val resolvedAlcoholStart = alcoholTrackingStartDate
@@ -310,6 +342,7 @@ object ImpactsCalculator {
 
         for (mood in moods.sortedBy { it.dateIso }) {
             val date = runCatching { LocalDate.parse(mood.dateIso) }.getOrNull() ?: continue
+            if (date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             val dayD = byDate[date]
             if (excludeAlcoholConfounders && dayD.isExcludedBySoberFilter(resolvedAlcoholStart)) continue
             val nextDay = byDate[date.plusDays(1)] ?: continue
@@ -350,6 +383,8 @@ object ImpactsCalculator {
         minBucketSize: Int = MIN_BUCKET_SIZE,
         excludeAlcoholConfounders: Boolean = false,
         alcoholTrackingStartDate: LocalDate? = null,
+        workdaysByDate: Map<String, Boolean> = emptyMap(),
+        workdayFilter: WorkdayFilter = WorkdayFilter.ALL,
     ): SameDayRecoveryMoodAnalysis {
         val byDate = days.associateBy { it.date }
         val moodByDate = moods.associateBy { it.dateIso }
@@ -360,6 +395,7 @@ object ImpactsCalculator {
 
         for (day in days.sortedBy { it.date }) {
             val recovery = day.recoveryScore ?: continue
+            if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             if (excludeAlcoholConfounders && byDate[day.date.minusDays(1)].isExcludedBySoberFilter(resolvedAlcoholStart)) continue
             val mood = moodByDate[day.dateIso] ?: continue
             if (recovery >= HIGH_RECOVERY_THRESHOLD) {
@@ -426,6 +462,90 @@ object ImpactsCalculator {
     }
 
     /**
+     * Same-day Workday vs. Day Off correlated against Valence Mood (Pleasantness & Energy).
+     * Never filtered by [WorkdayFilter], but respects [excludeAlcoholConfounders] on Day D-1.
+     */
+    fun analyzeWorkdayToSameDayMood(
+        days: List<DailyMetricSnapshot>,
+        moods: List<MoodDaySnapshot>,
+        workdaysByDate: Map<String, Boolean>,
+        minBucketSize: Int = MIN_BUCKET_SIZE,
+        excludeAlcoholConfounders: Boolean = false,
+        alcoholTrackingStartDate: LocalDate? = null,
+    ): SameDayRecoveryMoodAnalysis? {
+        if (workdaysByDate.isEmpty() || moods.isEmpty()) return null
+        val byDate = days.associateBy { it.date }
+        val resolvedAlcoholStart = alcoholTrackingStartDate
+            ?: AlcoholTrackingPolicy.resolveStartDate(days, configuredStartDateIso = null)
+        val daysOff = mutableListOf<MoodDaySnapshot>()
+        val workdays = mutableListOf<MoodDaySnapshot>()
+
+        for (mood in moods.sortedBy { it.dateIso }) {
+            val worked = workdaysByDate[mood.dateIso] ?: continue
+            val date = runCatching { LocalDate.parse(mood.dateIso) }.getOrNull() ?: continue
+            if (excludeAlcoholConfounders && byDate[date.minusDays(1)].isExcludedBySoberFilter(resolvedAlcoholStart)) continue
+            if (worked) workdays.add(mood) else daysOff.add(mood)
+        }
+
+        val offReady = daysOff.size >= minBucketSize
+        val workReady = workdays.size >= minBucketSize
+        val offPleasant = if (offReady) daysOff.map { it.avgPleasantness }.average() else null
+        val offEnergy = if (offReady) daysOff.map { it.avgEnergy }.average() else null
+        val workPleasant = if (workReady) workdays.map { it.avgPleasantness }.average() else null
+        val workEnergy = if (workReady) workdays.map { it.avgEnergy }.average() else null
+        val test = if (offReady && workReady) {
+            ImpactsStats.welchTwoSampleTest(
+                sampleA = daysOff.map { it.avgPleasantness },
+                sampleB = workdays.map { it.avgPleasantness },
+                minN = minBucketSize,
+            )
+        } else {
+            null
+        }
+
+        val buckets = listOf(
+            SameDayMoodBucket(
+                id = "wd_mood_off",
+                label = "Day Off",
+                sampleCount = daysOff.size,
+                minRequired = minBucketSize,
+                isBaseline = true,
+                avgPleasantness = offPleasant,
+                avgEnergy = offEnergy,
+            ),
+            SameDayMoodBucket(
+                id = "wd_mood_work",
+                label = "Workday",
+                sampleCount = workdays.size,
+                minRequired = minBucketSize,
+                isBaseline = false,
+                avgPleasantness = workPleasant,
+                avgEnergy = workEnergy,
+                deltaPleasantness = if (offPleasant != null && workPleasant != null) {
+                    workPleasant - offPleasant
+                } else {
+                    null
+                },
+                deltaEnergy = if (offEnergy != null && workEnergy != null) {
+                    workEnergy - offEnergy
+                } else {
+                    null
+                },
+                confidence = test?.confidence ?: ImpactConfidence.INSUFFICIENT,
+                pValue = test?.pValue,
+            ),
+        )
+
+        return SameDayRecoveryMoodAnalysis(
+            baselineLabel = "Day Off",
+            buckets = buckets,
+            pairedDaysCount = daysOff.size + workdays.size,
+            title = "Workday → Mood",
+            subtitle = "Same-day Valence mood & energy on workdays vs. days off",
+        )
+    }
+
+    /**
      * Per-habit Day D completion vs Day D+1 Recovery, HRV, RHR, and Sleep.
      * - Excludes archived and user-hidden habits.
      * - Pre-start guard: only counts a missing log as Not Completed for dates >= earliestLoggedDateIso
@@ -444,6 +564,8 @@ object ImpactsCalculator {
         excludeAlcoholConfounders: Boolean = false,
         moods: List<MoodDaySnapshot> = emptyList(),
         alcoholTrackingStartDate: LocalDate? = null,
+        workdaysByDate: Map<String, Boolean> = emptyMap(),
+        workdayFilter: WorkdayFilter = WorkdayFilter.ALL,
     ): HabitsImpactAnalysis {
         val sortedDays = days.sortedBy { it.date }
         val byDate = sortedDays.associateBy { it.date }
@@ -489,6 +611,7 @@ object ImpactsCalculator {
                 for (day in sortedDays) {
                     if (day.date.isBefore(earliestDate) || day.date.isAfter(exportDate)) continue
                     if (day.dateIso !in loggedDates) continue
+                    if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
                     if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(resolvedAlcoholStart)) continue
                     val nextDay = byDate[day.date.plusDays(1)]
                     val isDone = logsForHabit[day.dateIso]?.completed == true
@@ -650,12 +773,15 @@ object ImpactsCalculator {
         byDate: Map<LocalDate, DailyMetricSnapshot>,
         minBucketSize: Int,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val zero = mutableListOf<DailyMetricSnapshot>()
         val low = mutableListOf<DailyMetricSnapshot>()
         val high = mutableListOf<DailyMetricSnapshot>()
 
         for (day in sorted) {
+            if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             val nextDay = byDate[day.date.plusDays(1)] ?: continue
             if (!nextDay.hasNextMorningOutcome()) continue
 
@@ -695,11 +821,14 @@ object ImpactsCalculator {
         minBucketSize: Int,
         excludeAlcoholConfounders: Boolean,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val rest = mutableListOf<DailyMetricSnapshot>()
         val active = mutableListOf<DailyMetricSnapshot>()
 
         for (day in sorted) {
+            if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
             val hasActivityData = day.steps != null ||
                 day.workoutMinutes != null ||
@@ -744,10 +873,13 @@ object ImpactsCalculator {
         minBucketSize: Int,
         excludeAlcoholConfounders: Boolean,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val fewer = mutableListOf<DailyMetricSnapshot>()
         val steady = mutableListOf<DailyMetricSnapshot>()
         for (day in sorted) {
+            if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
             val activeHours = day.activeHours ?: continue
             val nextDay = byDate[day.date.plusDays(1)] ?: continue
@@ -775,10 +907,13 @@ object ImpactsCalculator {
         minBucketSize: Int,
         excludeAlcoholConfounders: Boolean,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val low = mutableListOf<DailyMetricSnapshot>()
         val high = mutableListOf<DailyMetricSnapshot>()
         for (day in sorted) {
+            if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
             val strain = day.strainScore ?: continue
             val nextDay = byDate[day.date.plusDays(1)] ?: continue
@@ -807,10 +942,13 @@ object ImpactsCalculator {
         excludeAlcoholConfounders: Boolean,
         sleepTargetMinutes: Int,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val met = mutableListOf<DailyMetricSnapshot>()
         val short = mutableListOf<DailyMetricSnapshot>()
         for (day in sorted) {
+            if (day.date.minusDays(1).isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             if (excludeAlcoholConfounders && byDate[day.date.minusDays(1)].isExcludedBySoberFilter(alcoholTrackingStartDate)) {
                 continue
             }
@@ -840,10 +978,13 @@ object ImpactsCalculator {
         minBucketSize: Int,
         excludeAlcoholConfounders: Boolean,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val low = mutableListOf<DailyMetricSnapshot>()
         val high = mutableListOf<DailyMetricSnapshot>()
         for (day in sorted) {
+            if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
             val mg = day.caffeineMg ?: continue
             val nextDay = byDate[day.date.plusDays(1)] ?: continue
@@ -871,10 +1012,13 @@ object ImpactsCalculator {
         minBucketSize: Int,
         excludeAlcoholConfounders: Boolean,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val low = mutableListOf<DailyMetricSnapshot>()
         val high = mutableListOf<DailyMetricSnapshot>()
         for (day in sorted) {
+            if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
             val protein = day.nutritionProteinGrams ?: continue
             val nextDay = byDate[day.date.plusDays(1)] ?: continue
@@ -907,6 +1051,8 @@ object ImpactsCalculator {
         excludeAlcoholConfounders: Boolean,
         sleepTargetMinutes: Int,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val met = mutableListOf<DailyMetricSnapshot>()
         val singleShort = mutableListOf<DailyMetricSnapshot>()
@@ -915,6 +1061,7 @@ object ImpactsCalculator {
         for (day in sorted) {
             val mins = day.sleepMinutes?.takeIf { it > 0 } ?: continue
             if (!day.hasNextMorningOutcome()) continue
+            if (day.date.minusDays(1).isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             val prevDay = byDate[day.date.minusDays(1)]
             val prevPrevDay = byDate[day.date.minusDays(2)]
             if (excludeAlcoholConfounders && prevDay.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
@@ -963,6 +1110,8 @@ object ImpactsCalculator {
         minBucketSize: Int,
         excludeAlcoholConfounders: Boolean,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val normal = mutableListOf<DailyMetricSnapshot>()
         val singleHigh = mutableListOf<DailyMetricSnapshot>()
@@ -970,6 +1119,7 @@ object ImpactsCalculator {
 
         for (day in sorted) {
             val strain = day.strainScore ?: continue
+            if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
             val nextDay = byDate[day.date.plusDays(1)] ?: continue
             if (!nextDay.hasNextMorningOutcome()) continue
@@ -1018,11 +1168,14 @@ object ImpactsCalculator {
         byDate: Map<LocalDate, DailyMetricSnapshot>,
         minBucketSize: Int,
         alcoholTrackingStartDate: LocalDate,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val zero = mutableListOf<DailyMetricSnapshot>()
         val anyDrinks = mutableListOf<DailyMetricSnapshot>()
 
         for (day in sorted) {
+            if (day.date.isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) continue
             val drinksD = AlcoholTrackingPolicy.effectiveAlcoholDrinks(day, alcoholTrackingStartDate) ?: continue
             val dayD1 = byDate[day.date.plusDays(1)] ?: continue
             val drinksD1 = AlcoholTrackingPolicy.effectiveAlcoholDrinks(dayD1, alcoholTrackingStartDate) ?: continue
@@ -1062,8 +1215,13 @@ object ImpactsCalculator {
         minBucketSize: Int,
         excludeAlcoholConfounders: Boolean,
         alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+        workdayFilter: WorkdayFilter,
     ): ImpactAnalysisGroup {
         val pairs = sorted.mapNotNull { day ->
+            if (day.date.minusDays(1).isExcludedByWorkdayFilter(workdaysByDate, workdayFilter)) {
+                return@mapNotNull null
+            }
             if (excludeAlcoholConfounders && byDate[day.date.minusDays(1)].isExcludedBySoberFilter(alcoholTrackingStartDate)) {
                 return@mapNotNull null
             }
@@ -1216,6 +1374,100 @@ object ImpactsCalculator {
         while (diff > MINUTES_PER_DAY / 2.0) diff -= MINUTES_PER_DAY
         while (diff < -MINUTES_PER_DAY / 2.0) diff += MINUTES_PER_DAY
         return diff
+    }
+
+    /**
+     * Day D workday status vs. Day D+1 Recovery, HRV, RHR, and Sleep.
+     * Never filtered by [WorkdayFilter], but respects [excludeAlcoholConfounders] on Day D.
+     */
+    private fun analyzeWorkdayNextDay(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        excludeAlcoholConfounders: Boolean,
+        alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+    ): ImpactAnalysisGroup {
+        val daysOff = mutableListOf<DailyMetricSnapshot>()
+        val workdays = mutableListOf<DailyMetricSnapshot>()
+
+        for (day in sorted) {
+            val worked = workdaysByDate[day.dateIso] ?: continue
+            if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
+            val nextDay = byDate[day.date.plusDays(1)] ?: continue
+            if (!nextDay.hasNextMorningOutcome()) continue
+            if (worked) workdays.add(nextDay) else daysOff.add(nextDay)
+        }
+
+        val buckets = buildGroupBuckets(
+            baselineId = "wd_next_off",
+            baselineLabel = "Day Off",
+            baselineOutcomes = daysOff,
+            comparisons = listOf(
+                Triple("wd_next_work", "Workday", workdays),
+            ),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.WORKDAY,
+            baselineLabel = "Day Off",
+            buckets = buckets,
+            pairedDaysCount = daysOff.size + workdays.size,
+        )
+    }
+
+    /**
+     * Morning Day D workday status (waking up for a workday vs. day off) vs. Morning Day D sleep & recovery.
+     * Never filtered by [WorkdayFilter], but respects [excludeAlcoholConfounders] on Day D-1.
+     */
+    private fun analyzeNightBeforeWork(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        excludeAlcoholConfounders: Boolean,
+        alcoholTrackingStartDate: LocalDate?,
+        workdaysByDate: Map<String, Boolean>,
+    ): ImpactAnalysisGroup {
+        val offMornings = mutableListOf<DailyMetricSnapshot>()
+        val workMornings = mutableListOf<DailyMetricSnapshot>()
+
+        for (day in sorted) {
+            val worked = workdaysByDate[day.dateIso] ?: continue
+            if (excludeAlcoholConfounders && byDate[day.date.minusDays(1)].isExcludedBySoberFilter(alcoholTrackingStartDate)) {
+                continue
+            }
+            if (!day.hasNextMorningOutcome()) continue
+            if (worked) workMornings.add(day) else offMornings.add(day)
+        }
+
+        val buckets = buildGroupBuckets(
+            baselineId = "wd_eve_off",
+            baselineLabel = "Day Off morning",
+            baselineOutcomes = offMornings,
+            comparisons = listOf(
+                Triple("wd_eve_work", "Workday morning", workMornings),
+            ),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.WORK_TOMORROW,
+            baselineLabel = "Day Off morning",
+            buckets = buckets,
+            pairedDaysCount = offMornings.size + workMornings.size,
+        )
+    }
+
+    private fun LocalDate.isExcludedByWorkdayFilter(
+        workdaysByDate: Map<String, Boolean>,
+        filter: WorkdayFilter,
+    ): Boolean {
+        if (filter == WorkdayFilter.ALL) return false
+        val worked = workdaysByDate[this.toString()] ?: return true
+        return when (filter) {
+            WorkdayFilter.ALL -> false
+            WorkdayFilter.WORKDAYS -> !worked
+            WorkdayFilter.DAYS_OFF -> worked
+        }
     }
 
     private fun DailyMetricSnapshot?.isExcludedBySoberFilter(

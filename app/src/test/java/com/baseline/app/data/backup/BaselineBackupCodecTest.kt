@@ -4,6 +4,8 @@ import com.baseline.app.data.preferences.BaselinePreferences
 import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.model.WorkdayDay
+import com.baseline.app.domain.model.WorkdaySource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -200,5 +202,50 @@ class BaselineBackupCodecTest {
         val decoded = BaselineBackupCodec.decode(json)
         assertFalse(decoded.settings.hasAlcoholTrackingStartDate)
         assertNull(decoded.settings.alcoholTrackingStartDateIso)
+    }
+
+    @Test
+    fun roundTripsWorkdayDaysAndSettings() {
+        val prefs = BaselinePreferences(
+            workdayCalendarEnabled = true,
+            workdayCalendarIds = setOf("2", "5"),
+            workdayMatchKeywords = "Work, Shift",
+            workdayExcludeKeywords = "Time Off, PTO",
+        )
+        val workdayDays = listOf(
+            WorkdayDay("2027-01-04", true, WorkdaySource.CALENDAR, 1700000000000L),
+            WorkdayDay("2027-01-05", false, WorkdaySource.MANUAL, 1700000001000L),
+        )
+        val json = BaselineBackupCodec.encode(
+            days = emptyList(),
+            prefs = prefs,
+            exportedAtMs = 1700000002000L,
+            workdayDays = workdayDays,
+        )
+        val decoded = BaselineBackupCodec.decode(json)
+        assertEquals(true, decoded.settings.workdayCalendarEnabled)
+        assertEquals(setOf("2", "5"), decoded.settings.workdayCalendarIds)
+        assertEquals("Work, Shift", decoded.settings.workdayMatchKeywords)
+        assertEquals("Time Off, PTO", decoded.settings.workdayExcludeKeywords)
+        assertEquals(workdayDays, decoded.workdayDays)
+    }
+
+    @Test
+    fun legacyBackupWithoutWorkdayFields_defaultsCleanly() {
+        val json = """
+            {
+              "app": "Baseline",
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "settings": { "sleepTargetMinutes": 450 },
+              "dailyMetrics": []
+            }
+        """.trimIndent()
+        val decoded = BaselineBackupCodec.decode(json)
+        assertNull(decoded.settings.workdayCalendarEnabled)
+        assertNull(decoded.settings.workdayCalendarIds)
+        assertNull(decoded.settings.workdayMatchKeywords)
+        assertNull(decoded.settings.workdayExcludeKeywords)
+        assertTrue(decoded.workdayDays.isEmpty())
     }
 }

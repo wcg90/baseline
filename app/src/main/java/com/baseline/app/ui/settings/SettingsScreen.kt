@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Link
@@ -113,6 +114,14 @@ fun SettingsScreen(
     var editingCategory by remember { mutableStateOf<MetricSourceCategory?>(null) }
     var showHabitsDialog by remember { mutableStateOf(false) }
     var showAlcoholDatePicker by remember { mutableStateOf(false) }
+    var showCalendarPickerDialog by remember { mutableStateOf(false) }
+    var showWorkdayKeywordsDialog by remember { mutableStateOf(false) }
+
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onCalendarPermissionResult(granted)
+    }
 
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract(),
@@ -333,6 +342,170 @@ fun SettingsScreen(
                                 },
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Workday Calendar (Local CalendarContract Sync)
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CalendarMonth,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("Workday Calendar", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Auto-detect workdays & PTO from local calendars",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = state.preferences.workdayCalendarEnabled && state.workday.hasPermission,
+                            onCheckedChange = { enable ->
+                                if (enable) {
+                                    if (state.workday.hasPermission) {
+                                        viewModel.setWorkdayCalendarEnabled(true)
+                                    } else {
+                                        calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                                    }
+                                } else {
+                                    viewModel.setWorkdayCalendarEnabled(false)
+                                }
+                            },
+                        )
+                    }
+
+                    if (state.workday.totalDays > 0) {
+                        val lastSyncSuffix = state.preferences.workdayLastSyncEpochMs?.let { ms ->
+                            val label = Instant.ofEpochMilli(ms)
+                                .atZone(ZoneId.systemDefault())
+                                .format(syncTimestampFmt)
+                            " · synced $label"
+                        }.orEmpty()
+                        Text(
+                            text = "${state.workday.workdaysCount} workdays, ${state.workday.daysOffCount} days off stored$lastSyncSuffix",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    if (state.preferences.workdayCalendarEnabled && state.workday.hasPermission) {
+                        val selectedCalCount = state.preferences.workdayCalendarIds.size
+                        val calSummary = if (selectedCalCount == 0) {
+                            "All visible calendars"
+                        } else {
+                            "$selectedCalCount selected"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showCalendarPickerDialog = true }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Calendars to scan", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = calSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showWorkdayKeywordsDialog = true }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Matching keywords", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "Work: ${state.preferences.workdayMatchKeywords.ifBlank { "—" }} · Off: ${state.preferences.workdayExcludeKeywords.ifBlank { "—" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = viewModel::syncWorkdaysNow,
+                            enabled = !state.workday.isSyncing,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (state.workday.isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Syncing Calendar…")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Sync Calendar Now")
+                            }
+                        }
+                    }
+
+                    state.workday.message?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    state.workday.error?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }
@@ -1071,6 +1244,152 @@ fun SettingsScreen(
             onUseAuto = {
                 viewModel.setAlcoholTrackingStartDate(null)
                 showAlcoholDatePicker = false
+            },
+        )
+    }
+
+    if (showCalendarPickerDialog) {
+        var selectedIds by remember(state.preferences.workdayCalendarIds) {
+            mutableStateOf(state.preferences.workdayCalendarIds)
+        }
+        AlertDialog(
+            onDismissRequest = { showCalendarPickerDialog = false },
+            title = { Text("Calendars to scan") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (selectedIds.isEmpty()) {
+                            "All visible calendars are scanned."
+                        } else {
+                            "Only selected calendars are scanned."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (state.workday.deviceCalendars.isEmpty()) {
+                        Text(
+                            text = "No calendars found on this device.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    } else {
+                        state.workday.deviceCalendars.forEach { cal ->
+                            val isChecked = cal.id in selectedIds
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedIds = if (isChecked) {
+                                            selectedIds - cal.id
+                                        } else {
+                                            selectedIds + cal.id
+                                        }
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = { checked ->
+                                        selectedIds = if (checked) {
+                                            selectedIds + cal.id
+                                        } else {
+                                            selectedIds - cal.id
+                                        }
+                                    },
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cal.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                    )
+                                    if (cal.accountName.isNotBlank()) {
+                                        Text(
+                                            text = cal.accountName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (selectedIds.isNotEmpty()) {
+                        TextButton(
+                            onClick = { selectedIds = emptySet() },
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            Text("All visible calendars")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setWorkdayCalendarIds(selectedIds)
+                        showCalendarPickerDialog = false
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCalendarPickerDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showWorkdayKeywordsDialog) {
+        var matchDraft by remember(state.preferences.workdayMatchKeywords) {
+            mutableStateOf(state.preferences.workdayMatchKeywords)
+        }
+        var excludeDraft by remember(state.preferences.workdayExcludeKeywords) {
+            mutableStateOf(state.preferences.workdayExcludeKeywords)
+        }
+        AlertDialog(
+            onDismissRequest = { showWorkdayKeywordsDialog = false },
+            title = { Text("Matching keywords") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Comma-separated whole-word phrases. Time-off keywords always override work events on the same day.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = matchDraft,
+                        onValueChange = { matchDraft = it },
+                        label = { Text("Work event keywords") },
+                        placeholder = { Text(BaselinePreferences.DEFAULT_WORKDAY_MATCH_KEYWORDS) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = excludeDraft,
+                        onValueChange = { excludeDraft = it },
+                        label = { Text("Time-off / exclusion keywords") },
+                        placeholder = { Text(BaselinePreferences.DEFAULT_WORKDAY_EXCLUDE_KEYWORDS) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setWorkdayKeywords(matchDraft, excludeDraft)
+                        showWorkdayKeywordsDialog = false
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWorkdayKeywordsDialog = false }) { Text("Cancel") }
             },
         )
     }

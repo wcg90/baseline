@@ -9,6 +9,8 @@ import com.baseline.app.data.ai.GeminiRestClient
 import com.baseline.app.data.ai.MorningBriefAiRepository
 import com.baseline.app.data.backup.BaselineBackupRepository
 import com.baseline.app.data.bridge.ExternalBridgeRepository
+import com.baseline.app.data.calendar.CalendarWorkdaySyncManager
+import com.baseline.app.data.calendar.WorkdayRepository
 import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.local.BaselineDatabase
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
@@ -44,11 +46,24 @@ class AppContainer(context: Context) {
         )
     }
 
+    val calendarWorkdaySyncManager: CalendarWorkdaySyncManager by lazy {
+        CalendarWorkdaySyncManager(appContext)
+    }
+
+    val workdayRepository: WorkdayRepository by lazy {
+        WorkdayRepository(
+            workdayDao = database.workdayDao(),
+            preferencesRepository = preferencesRepository,
+            syncManager = calendarWorkdaySyncManager,
+        )
+    }
+
     val baselineBackupRepository: BaselineBackupRepository by lazy {
         BaselineBackupRepository(
             context = appContext,
             baselineRepository = baselineRepository,
             preferencesRepository = preferencesRepository,
+            workdayRepository = workdayRepository,
         )
     }
 
@@ -69,6 +84,7 @@ class AppContainer(context: Context) {
             externalBridgeRepository = externalBridgeRepository,
             preferencesRepository = preferencesRepository,
             restClient = geminiRestClient,
+            workdayRepository = workdayRepository,
         )
     }
 
@@ -80,6 +96,7 @@ class AppContainer(context: Context) {
             externalBridgeRepository = externalBridgeRepository,
             preferencesRepository = preferencesRepository,
             restClient = geminiRestClient,
+            workdayRepository = workdayRepository,
         )
     }
 
@@ -90,6 +107,11 @@ class AppContainer(context: Context) {
             healthConnectManager = healthConnectManager,
             onRefreshExternalBridge = {
                 runCatching { externalBridgeRepository.refreshIfChanged(force = false) }
+                runCatching {
+                    val earliestHealthDate = database.dailyMetricDao().getAll().firstOrNull()
+                        ?.let { runCatching { java.time.LocalDate.parse(it.dateIso) }.getOrNull() }
+                    workdayRepository.syncFromCalendar(earliestHealthDate = earliestHealthDate)
+                }
             },
             onSyncCompleted = {
                 runCatching { BaselineWidgetUpdater.refreshAll(appContext) }
@@ -125,6 +147,7 @@ class AppContainer(context: Context) {
                             preferencesRepository = preferencesRepository,
                             healthConnectManager = healthConnectManager,
                             morningBriefAiRepository = morningBriefAiRepository,
+                            workdayRepository = workdayRepository,
                         ) as T
                     }
                     modelClass.isAssignableFrom(TrendsViewModel::class.java) -> {
@@ -134,6 +157,7 @@ class AppContainer(context: Context) {
                             externalBridgeRepository = externalBridgeRepository,
                             geminiApiKeyStore = geminiApiKeyStore,
                             aiInsightsRepository = aiInsightsRepository,
+                            workdayRepository = workdayRepository,
                         ) as T
                     }
                     modelClass.isAssignableFrom(ImpactsViewModel::class.java) -> {
@@ -143,6 +167,7 @@ class AppContainer(context: Context) {
                             preferencesRepository = preferencesRepository,
                             geminiApiKeyStore = geminiApiKeyStore,
                             aiInsightsRepository = aiInsightsRepository,
+                            workdayRepository = workdayRepository,
                         ) as T
                     }
                     modelClass.isAssignableFrom(SettingsViewModel::class.java) -> {
@@ -154,6 +179,7 @@ class AppContainer(context: Context) {
                             backupRepository = baselineBackupRepository,
                             geminiApiKeyStore = geminiApiKeyStore,
                             morningBriefAiRepository = morningBriefAiRepository,
+                            workdayRepository = workdayRepository,
                         ) as T
                     }
                     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

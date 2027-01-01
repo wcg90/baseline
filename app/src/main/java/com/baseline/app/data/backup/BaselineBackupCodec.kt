@@ -4,6 +4,8 @@ import com.baseline.app.data.preferences.BaselinePreferences
 import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.model.WorkdayDay
+import com.baseline.app.domain.model.WorkdaySource
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -18,6 +20,10 @@ data class ParsedBackupSettings(
     val sourcePriorities: Map<MetricSourceCategory, String>? = null,
     val alcoholTrackingStartDateIso: String? = null,
     val hasAlcoholTrackingStartDate: Boolean = false,
+    val workdayCalendarEnabled: Boolean? = null,
+    val workdayCalendarIds: Set<String>? = null,
+    val workdayMatchKeywords: String? = null,
+    val workdayExcludeKeywords: String? = null,
 )
 
 data class ParsedBaselineBackup(
@@ -25,6 +31,7 @@ data class ParsedBaselineBackup(
     val exportedAtMs: Long,
     val days: List<DailyMetricSnapshot>,
     val settings: ParsedBackupSettings,
+    val workdayDays: List<WorkdayDay> = emptyList(),
 )
 
 /**
@@ -39,6 +46,7 @@ object BaselineBackupCodec {
         days: List<DailyMetricSnapshot>,
         prefs: BaselinePreferences,
         exportedAtMs: Long = System.currentTimeMillis(),
+        workdayDays: List<WorkdayDay> = emptyList(),
     ): String {
         val root = JSONObject().apply {
             put("app", APP_NAME)
@@ -67,6 +75,15 @@ object BaselineBackupCodec {
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() }
                     put("alcoholTrackingStartDateIso", alcoholStart ?: JSONObject.NULL)
+                    put("workdayCalendarEnabled", prefs.workdayCalendarEnabled)
+                    put(
+                        "workdayCalendarIds",
+                        JSONArray().apply {
+                            prefs.workdayCalendarIds.sorted().forEach { put(it) }
+                        },
+                    )
+                    put("workdayMatchKeywords", prefs.workdayMatchKeywords)
+                    put("workdayExcludeKeywords", prefs.workdayExcludeKeywords)
                 },
             )
             val arr = JSONArray()
@@ -74,6 +91,20 @@ object BaselineBackupCodec {
                 arr.put(encodeSnapshot(d))
             }
             put("dailyMetrics", arr)
+            if (workdayDays.isNotEmpty()) {
+                val wdArr = JSONArray()
+                workdayDays.sortedBy { it.dateIso }.forEach { wd ->
+                    wdArr.put(
+                        JSONObject().apply {
+                            put("dateIso", wd.dateIso)
+                            put("isWorkday", wd.isWorkday)
+                            put("source", wd.source.name)
+                            put("updatedAtEpochMs", wd.updatedAtEpochMs)
+                        },
+                    )
+                }
+                put("workdayDays", wdArr)
+            }
         }
         return root.toString(2)
     }
@@ -136,6 +167,35 @@ object BaselineBackupCodec {
             null
         }
         val hasAlcoholStartSetting = alcoholStartIsExplicitAuto || parsedAlcoholStart != null
+        val workdayCalendarEnabled = if (settingsObj?.has("workdayCalendarEnabled") == true &&
+            !settingsObj.isNull("workdayCalendarEnabled")
+        ) {
+            settingsObj.optBoolean("workdayCalendarEnabled")
+        } else {
+            null
+        }
+        val workdayCalendarIds = settingsObj?.optJSONArray("workdayCalendarIds")?.let { idArr ->
+            buildSet {
+                for (i in 0 until idArr.length()) {
+                    val id = idArr.optString(i, "").trim()
+                    if (id.isNotEmpty()) add(id)
+                }
+            }
+        }
+        val workdayMatchKeywords = if (settingsObj?.has("workdayMatchKeywords") == true &&
+            !settingsObj.isNull("workdayMatchKeywords")
+        ) {
+            settingsObj.optString("workdayMatchKeywords", "")
+        } else {
+            null
+        }
+        val workdayExcludeKeywords = if (settingsObj?.has("workdayExcludeKeywords") == true &&
+            !settingsObj.isNull("workdayExcludeKeywords")
+        ) {
+            settingsObj.optString("workdayExcludeKeywords", "")
+        } else {
+            null
+        }
         val settings = ParsedBackupSettings(
             sleepTargetMinutes = settingsObj.optNullableInt("sleepTargetMinutes"),
             dayCutoffHour = settingsObj.optNullableInt("dayCutoffHour"),
@@ -147,6 +207,10 @@ object BaselineBackupCodec {
             sourcePriorities = parsedPriorities,
             alcoholTrackingStartDateIso = parsedAlcoholStart,
             hasAlcoholTrackingStartDate = hasAlcoholStartSetting,
+            workdayCalendarEnabled = workdayCalendarEnabled,
+            workdayCalendarIds = workdayCalendarIds,
+            workdayMatchKeywords = workdayMatchKeywords,
+            workdayExcludeKeywords = workdayExcludeKeywords,
         )
 
         val arr = root.optJSONArray("dailyMetrics")
@@ -161,11 +225,36 @@ object BaselineBackupCodec {
             days.add(decodeSnapshot(obj, dateIso))
         }
 
+        val workdayDays = root.optJSONArray("workdayDays")?.let { wdArr ->
+            buildList {
+                for (i in 0 until wdArr.length()) {
+                    val obj = wdArr.optJSONObject(i) ?: continue
+                    val dateIso = obj.optString("dateIso", "").trim()
+                    if (dateIso.isEmpty()) continue
+                    if (runCatching { LocalDate.parse(dateIso) }.isFailure) continue
+                    if (!obj.has("isWorkday") || obj.isNull("isWorkday")) continue
+                    val isWorkday = obj.optBoolean("isWorkday", false)
+                    val source = obj.optString("source", WorkdaySource.MANUAL.name)
+                        .let { raw -> runCatching { WorkdaySource.valueOf(raw) }.getOrDefault(WorkdaySource.MANUAL) }
+                    val updatedAt = obj.optLong("updatedAtEpochMs", 0L)
+                    add(
+                        WorkdayDay(
+                            dateIso = dateIso,
+                            isWorkday = isWorkday,
+                            source = source,
+                            updatedAtEpochMs = updatedAt,
+                        ),
+                    )
+                }
+            }.sortedBy { it.dateIso }
+        }.orEmpty()
+
         return ParsedBaselineBackup(
             schemaVersion = schemaVersion,
             exportedAtMs = exportedAtMs,
             days = days.sortedBy { it.dateIso },
             settings = settings,
+            workdayDays = workdayDays,
         )
     }
 

@@ -7,6 +7,7 @@ import com.baseline.app.data.ai.AiInsightsPromptBuilder
 import com.baseline.app.data.ai.AiInsightsRepository
 import com.baseline.app.data.ai.GeminiApiKeyStore
 import com.baseline.app.data.bridge.ExternalBridgeRepository
+import com.baseline.app.data.calendar.WorkdayRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.preferences.GeminiModelOption
@@ -197,6 +198,7 @@ data class TrendsUiState(
     val strainMode: StrainChartMode = StrainChartMode.STRAIN,
     val moodsByDate: Map<String, MoodDaySnapshot> = emptyMap(),
     val habitsPctByDate: Map<String, Double> = emptyMap(),
+    val workdaysByDate: Map<String, Boolean> = emptyMap(),
     val effectiveAlcoholStartDate: LocalDate? = null,
     val compareExpanded: Boolean = false,
     val comparePrimary: CompareMetric = CompareMetric.HRV,
@@ -249,6 +251,7 @@ class TrendsViewModel(
     externalBridgeRepository: ExternalBridgeRepository,
     geminiApiKeyStore: GeminiApiKeyStore,
     private val aiInsightsRepository: AiInsightsRepository,
+    workdayRepository: WorkdayRepository,
 ) : ViewModel() {
     private val controls = MutableStateFlow(TrendsControls())
     private val isGeneratingSummary = MutableStateFlow(false)
@@ -275,7 +278,8 @@ class TrendsViewModel(
         preferencesRepository.preferencesFlow,
         externalFlow,
         controls,
-    ) { allDays, prefs, ext, ctrl ->
+        workdayRepository.workdayFlagsByDateFlow,
+    ) { allDays, prefs, ext, ctrl, workdaysByDate ->
         val sorted = allDays.sortedBy { it.date }
         val effectiveAlcoholStartDate = AlcoholTrackingPolicy.resolveStartDate(
             allDays = sorted,
@@ -387,6 +391,7 @@ class TrendsViewModel(
             strainMode = ctrl.strainMode,
             moodsByDate = moodsByDate,
             habitsPctByDate = habitsByDate,
+            workdaysByDate = workdaysByDate,
             effectiveAlcoholStartDate = effectiveAlcoholStartDate,
             compareExpanded = ctrl.compareExpanded,
             comparePrimary = effectivePrimary,
@@ -485,6 +490,7 @@ class TrendsViewModel(
             compareOverlayLabel = current.compareOverlay.label,
             compareLagLabel = current.compareLagMode.label,
             compareCorrelation = current.compareCorrelation,
+            workdaysByDate = current.workdaysByDate,
         )
         viewModelScope.launch {
             isGeneratingSummary.value = true

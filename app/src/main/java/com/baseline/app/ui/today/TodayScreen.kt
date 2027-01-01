@@ -32,6 +32,8 @@ import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.MonitorWeight
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.Weekend
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -95,6 +97,7 @@ import com.baseline.app.domain.model.TodayDetailSheet
 import com.baseline.app.domain.model.TrendSection
 import com.baseline.app.domain.model.WeightTrendSummary
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.model.WorkdaySource
 import com.baseline.app.ui.share.DoctorBpReportGenerator
 import com.baseline.app.ui.theme.BodyFatAmber
 import com.baseline.app.ui.theme.BpCrisis
@@ -140,6 +143,7 @@ fun TodayScreen(
     val scope = rememberCoroutineScope()
     var activeSheet by remember { mutableStateOf<TodayDetailSheet?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showWorkdayDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -218,6 +222,55 @@ fun TodayScreen(
                                     text = "Synced $label",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (state.hasWorkdayTracking) {
+                        val wd = state.selectedDateWorkday
+                        val pillLabel = when {
+                            wd == null -> "Set workday"
+                            wd.isWorkday && wd.source == WorkdaySource.MANUAL -> "Workday · Edited"
+                            wd.isWorkday -> "Workday"
+                            wd.source == WorkdaySource.MANUAL -> "Day off · Edited"
+                            else -> "Day off"
+                        }
+                        val pillIcon = if (wd?.isWorkday == true) {
+                            Icons.Outlined.WorkOutline
+                        } else {
+                            Icons.Outlined.Weekend
+                        }
+                        val containerColor = when {
+                            wd == null -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            wd.isWorkday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                        }
+                        val contentColor = when {
+                            wd == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                            wd.isWorkday -> MaterialTheme.colorScheme.onPrimaryContainer
+                            else -> MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                        Surface(
+                            onClick = { showWorkdayDialog = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = containerColor,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = pillIcon,
+                                    contentDescription = null,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = pillLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = contentColor,
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
                         }
@@ -385,6 +438,93 @@ fun TodayScreen(
         ) {
             DatePicker(state = datePickerState)
         }
+    }
+
+    if (showWorkdayDialog) {
+        val dateIso = state.selectedDate.toString()
+        val currentWd = state.selectedDateWorkday
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showWorkdayDialog = false },
+            title = { Text(state.selectedDate.format(dateHeaderFormatter)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = when {
+                            currentWd == null -> "No workday status recorded for this day."
+                            currentWd.source == WorkdaySource.MANUAL ->
+                                "Manually set to ${if (currentWd.isWorkday) "Workday" else "Day off"}."
+                            else ->
+                                "Detected from calendar as ${if (currentWd.isWorkday) "Workday" else "Day off"}."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val isWork = currentWd?.isWorkday == true
+                        val isOff = currentWd?.isWorkday == false
+                        if (isWork) {
+                            Button(
+                                onClick = {
+                                    viewModel.setWorkdayOverride(dateIso, true)
+                                    showWorkdayDialog = false
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Workday")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.setWorkdayOverride(dateIso, true)
+                                    showWorkdayDialog = false
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Workday")
+                            }
+                        }
+                        if (isOff) {
+                            Button(
+                                onClick = {
+                                    viewModel.setWorkdayOverride(dateIso, false)
+                                    showWorkdayDialog = false
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Day off")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.setWorkdayOverride(dateIso, false)
+                                    showWorkdayDialog = false
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Day off")
+                            }
+                        }
+                    }
+                    if (currentWd?.source == WorkdaySource.MANUAL && state.workdayCalendarEnabled) {
+                        TextButton(
+                            onClick = {
+                                viewModel.clearWorkdayOverride(dateIso)
+                                showWorkdayDialog = false
+                            },
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            Text("Reset to Calendar")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWorkdayDialog = false }) { Text("Close") }
+            },
+        )
     }
 
     val currentSheet = activeSheet

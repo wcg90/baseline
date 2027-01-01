@@ -215,4 +215,24 @@ class MorningBriefPromptBuilderTest {
         assertEquals("Meditate", habitsObj.getJSONArray("lowest_habits_7d").getJSONObject(0).getString("name"))
         assertEquals(0, habitsObj.getJSONArray("lowest_habits_7d").getJSONObject(0).getInt("rate_7d_pct"))
     }
+
+    @Test
+    fun buildSummaryJson_includesWorkdayFlagsWhenPresent() {
+        val json = MorningBriefPromptBuilder.buildSummaryJson(
+            MorningBriefPromptContext(
+                referenceDate = refDate,
+                allDays = buildHistoryDays(),
+                sleepTargetMinutes = 450,
+                weightUnit = WeightUnit.LBS,
+                zoneId = zoneId,
+                workdaysByDate = mapOf(
+                    refDate.toString() to false,
+                    refDate.minusDays(1).toString() to true,
+                ),
+            ),
+        )
+        val today = json.getJSONObject("today")
+        assertFalse(today.getBoolean("is_workday"))
+        assertTrue(today.getBoolean("worked_yesterday"))
+    }
 }

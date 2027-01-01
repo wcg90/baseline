@@ -1,3 +1,4 @@
-- Added Gemini model selector in Settings (3.5 Flash-Lite, Helium, 4 Neon, 4 Carbon) with model badges on AI cards
-- Send Test Brief now regenerates with your selected model
-- Formatted sleep durations, stages, debt/surplus, and bedtime/wake swings in hours and minutes across AI insights, manual Gemini CSV export, Sleep Details, and Trends
+- Added automatic Workday Calendar sync (reads local calendars with customizable work and PTO/time-off keywords)
+- Added 1-tap Workday / Day Off override on Today and persisted workday history in backups
+- Added After a Workday, Night Before Work, and Workday -> Mood impact cards plus Workdays / Days off confounder filters
+- Included workday context in Morning Briefs, AI Insights, and Gemini CSV exports

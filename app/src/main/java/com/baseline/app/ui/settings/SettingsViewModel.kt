@@ -10,6 +10,8 @@ import com.baseline.app.data.backup.BackupResult
 import com.baseline.app.data.backup.BaselineBackupRepository
 import com.baseline.app.data.bridge.BridgeImportResult
 import com.baseline.app.data.bridge.ExternalBridgeRepository
+import com.baseline.app.data.calendar.WorkdayRepository
+import com.baseline.app.data.calendar.WorkdaySyncResult
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.health.HealthConnectStatus
@@ -18,8 +20,10 @@ import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.data.repository.BaselineRepository
+import com.baseline.app.domain.model.DeviceCalendarInfo
 import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.model.WorkdayDay
 import com.baseline.app.domain.scoring.AlcoholTrackingPolicy
 import com.baseline.app.notifications.MorningBriefEvaluator
 import com.baseline.app.notifications.MorningBriefNotificationHelper
@@ -48,6 +52,17 @@ data class BackupUiState(
     val error: String? = null,
 )
 
+data class WorkdayCalendarUiState(
+    val hasPermission: Boolean = false,
+    val isSyncing: Boolean = false,
+    val deviceCalendars: List<DeviceCalendarInfo> = emptyList(),
+    val totalDays: Int = 0,
+    val workdaysCount: Int = 0,
+    val daysOffCount: Int = 0,
+    val message: String? = null,
+    val error: String? = null,
+)
+
 data class SettingsUiState(
     val preferences: BaselinePreferences = BaselinePreferences(),
     val healthConnectStatus: HealthConnectStatus = HealthConnectStatus(HealthConnectAvailability.UNAVAILABLE),
@@ -56,6 +71,7 @@ data class SettingsUiState(
     val statusMessage: String? = null,
     val bridge: BridgeUiState = BridgeUiState(),
     val backup: BackupUiState = BackupUiState(),
+    val workday: WorkdayCalendarUiState = WorkdayCalendarUiState(),
     val regimenHabits: List<HabitInfo> = emptyList(),
     val autoAlcoholStartDateIso: String? = null,
     val hasGeminiApiKey: Boolean = false,
@@ -72,6 +88,7 @@ class SettingsViewModel(
     private val backupRepository: BaselineBackupRepository,
     private val geminiApiKeyStore: GeminiApiKeyStore,
     private val morningBriefAiRepository: MorningBriefAiRepository,
+    private val workdayRepository: WorkdayRepository,
 ) : ViewModel() {
     private val hcStatus = MutableStateFlow(
         HealthConnectStatus(HealthConnectAvailability.UNAVAILABLE),
@@ -80,6 +97,7 @@ class SettingsViewModel(
     private val statusMessage = MutableStateFlow<String?>(null)
     private val bridgeState = MutableStateFlow(BridgeUiState())
     private val backupState = MutableStateFlow(BackupUiState())
+    private val workdayState = MutableStateFlow(WorkdayCalendarUiState())
     private val geminiKeyMessage = MutableStateFlow<String?>(null)
     private val geminiKeyError = MutableStateFlow<String?>(null)
     private val isSendingTestBrief = MutableStateFlow(false)
@@ -116,20 +134,33 @@ class SettingsViewModel(
         GeminiUiStatus(hasKey, msg, err, sending)
     }
 
+    private val workdayUiFlow = combine(
+        workdayState,
+        workdayRepository.workdaysFlow,
+    ) { ws, days ->
+        ws.copy(
+            totalDays = days.size,
+            workdaysCount = days.count { it.isWorkday },
+            daysOffCount = days.count { !it.isWorkday },
+        )
+    }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         coreFlow,
         bridgeState,
-        backupState,
+        combine(backupState, workdayUiFlow) { backup, workday -> backup to workday },
         combine(
             externalBridgeRepository.habitMetaFlow,
             repository.allDaysFlow,
         ) { habits, days -> habits to days },
         geminiUiFlow,
-    ) { core, bridge, backup, habitsAndDays, gemini ->
+    ) { core, bridge, backupAndWorkday, habitsAndDays, gemini ->
+        val (backup, workday) = backupAndWorkday
         val (habits, days) = habitsAndDays
         core.copy(
             bridge = bridge,
             backup = backup,
+            workday = workday,
             regimenHabits = habits.filter { !it.isArchived },
             autoAlcoholStartDateIso = AlcoholTrackingPolicy.resolveStartDate(days, null)?.toString(),
             hasGeminiApiKey = gemini.hasKey,
@@ -148,6 +179,102 @@ class SettingsViewModel(
             hcStatus.value = healthConnectManager.getStatus()
             if (context != null) {
                 hasNotifPerm.value = MorningBriefNotificationHelper.hasPermission(context)
+            }
+            val hasCalPerm = workdayRepository.hasCalendarPermission()
+            val calendars = if (hasCalPerm) workdayRepository.listDeviceCalendars() else emptyList()
+            workdayState.update {
+                it.copy(
+                    hasPermission = hasCalPerm,
+                    deviceCalendars = calendars,
+                )
+            }
+        }
+    }
+
+    fun setWorkdayCalendarEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setWorkdayCalendarEnabled(enabled)
+            workdayState.update { it.copy(message = null, error = null) }
+            if (enabled && workdayRepository.hasCalendarPermission()) {
+                val calendars = workdayRepository.listDeviceCalendars()
+                workdayState.update { it.copy(hasPermission = true, deviceCalendars = calendars) }
+                syncWorkdaysNow()
+            }
+        }
+    }
+
+    fun onCalendarPermissionResult(granted: Boolean) {
+        viewModelScope.launch {
+            if (granted) {
+                val calendars = workdayRepository.listDeviceCalendars()
+                workdayState.update {
+                    it.copy(
+                        hasPermission = true,
+                        deviceCalendars = calendars,
+                        error = null,
+                    )
+                }
+                preferencesRepository.setWorkdayCalendarEnabled(true)
+                syncWorkdaysNow()
+            } else {
+                preferencesRepository.setWorkdayCalendarEnabled(false)
+                workdayState.update {
+                    it.copy(
+                        hasPermission = false,
+                        error = "Calendar permission is required to auto-sync workdays.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun setWorkdayCalendarIds(ids: Set<String>) {
+        viewModelScope.launch {
+            preferencesRepository.setWorkdayCalendarIds(ids)
+            if (preferencesRepository.preferencesFlow.first().workdayCalendarEnabled) {
+                syncWorkdaysNow()
+            }
+        }
+    }
+
+    fun setWorkdayKeywords(matchKeywords: String, excludeKeywords: String) {
+        viewModelScope.launch {
+            preferencesRepository.setWorkdayMatchKeywords(matchKeywords)
+            preferencesRepository.setWorkdayExcludeKeywords(excludeKeywords)
+            if (preferencesRepository.preferencesFlow.first().workdayCalendarEnabled) {
+                syncWorkdaysNow()
+            }
+        }
+    }
+
+    fun syncWorkdaysNow() {
+        viewModelScope.launch {
+            workdayState.update { it.copy(isSyncing = true, message = null, error = null) }
+            val earliestHealthDate = repository.getAllDays().firstOrNull()?.date
+            when (val result = workdayRepository.syncFromCalendar(earliestHealthDate = earliestHealthDate)) {
+                is WorkdaySyncResult.Success -> {
+                    val msg = if (result.syncedDays == 0) {
+                        "No matching calendar events found in range."
+                    } else {
+                        "Synced ${result.syncedDays} days (${result.workdaysCount} workdays, ${result.daysOffCount} days off)."
+                    }
+                    workdayState.update { it.copy(isSyncing = false, message = msg, error = null) }
+                }
+                WorkdaySyncResult.PermissionMissing -> {
+                    workdayState.update {
+                        it.copy(
+                            isSyncing = false,
+                            hasPermission = false,
+                            error = "Calendar read permission is missing.",
+                        )
+                    }
+                }
+                WorkdaySyncResult.Disabled -> {
+                    workdayState.update { it.copy(isSyncing = false) }
+                }
+                is WorkdaySyncResult.Error -> {
+                    workdayState.update { it.copy(isSyncing = false, error = result.message) }
+                }
             }
         }
     }

@@ -103,6 +103,11 @@ data class BaselinePreferences(
     val regimenLastImportedExportMs: Long? = null,
     val regimenPermissionLost: Boolean = false,
     val alcoholTrackingStartDateIso: String? = null,
+    val workdayCalendarEnabled: Boolean = false,
+    val workdayCalendarIds: Set<String> = emptySet(),
+    val workdayMatchKeywords: String = DEFAULT_WORKDAY_MATCH_KEYWORDS,
+    val workdayExcludeKeywords: String = DEFAULT_WORKDAY_EXCLUDE_KEYWORDS,
+    val workdayLastSyncEpochMs: Long? = null,
     val geminiModel: GeminiModelOption = GeminiModelOption.FLASH_LITE_3_5,
 ) {
     fun uriFor(source: ExternalSource): String? = when (source) {
@@ -136,6 +141,8 @@ data class BaselinePreferences(
     companion object {
         const val DEFAULT_BACKFILL_DAYS = 90
         val SUPPORTED_BACKFILL_DAYS = listOf(90, 180, 365)
+        const val DEFAULT_WORKDAY_MATCH_KEYWORDS = "Work"
+        const val DEFAULT_WORKDAY_EXCLUDE_KEYWORDS = "Time Off, PTO, Vacation, OOO, Out of Office, Holiday, Sick"
     }
 }
 

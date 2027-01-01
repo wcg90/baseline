@@ -82,6 +82,13 @@ class BaselinePreferencesRepository(private val context: Context) {
             alcoholTrackingStartDateIso = prefs[KEY_ALCOHOL_TRACKING_START_DATE_ISO]
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() },
+            workdayCalendarEnabled = prefs[KEY_WORKDAY_CALENDAR_ENABLED] ?: false,
+            workdayCalendarIds = prefs[KEY_WORKDAY_CALENDAR_IDS].orEmpty(),
+            workdayMatchKeywords = prefs[KEY_WORKDAY_MATCH_KEYWORDS]
+                ?: BaselinePreferences.DEFAULT_WORKDAY_MATCH_KEYWORDS,
+            workdayExcludeKeywords = prefs[KEY_WORKDAY_EXCLUDE_KEYWORDS]
+                ?: BaselinePreferences.DEFAULT_WORKDAY_EXCLUDE_KEYWORDS,
+            workdayLastSyncEpochMs = prefs[KEY_WORKDAY_LAST_SYNC_EPOCH_MS],
             geminiModel = prefs[KEY_GEMINI_MODEL]?.let { raw ->
                 runCatching { GeminiModelOption.valueOf(raw) }.getOrNull()
             } ?: GeminiModelOption.FLASH_LITE_3_5,
@@ -299,6 +306,41 @@ class BaselinePreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setWorkdayCalendarEnabled(enabled: Boolean) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_WORKDAY_CALENDAR_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setWorkdayCalendarIds(ids: Set<String>) {
+        context.baselineDataStore.edit { prefs ->
+            val cleaned = ids.filter { it.isNotBlank() }.toSet()
+            if (cleaned.isEmpty()) {
+                prefs.remove(KEY_WORKDAY_CALENDAR_IDS)
+            } else {
+                prefs[KEY_WORKDAY_CALENDAR_IDS] = cleaned
+            }
+        }
+    }
+
+    suspend fun setWorkdayMatchKeywords(keywords: String) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_WORKDAY_MATCH_KEYWORDS] = keywords.trim()
+        }
+    }
+
+    suspend fun setWorkdayExcludeKeywords(keywords: String) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_WORKDAY_EXCLUDE_KEYWORDS] = keywords.trim()
+        }
+    }
+
+    suspend fun markWorkdaySynced(epochMs: Long) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_WORKDAY_LAST_SYNC_EPOCH_MS] = epochMs
+        }
+    }
+
     private fun extUriKey(source: ExternalSource) =
         stringPreferencesKey("${source.name.lowercase()}_backup_uri")
 
@@ -332,6 +374,11 @@ class BaselinePreferencesRepository(private val context: Context) {
         private val KEY_AUTO_BACKUP_LAST_EXPORT_MS = longPreferencesKey("auto_backup_last_export_ms")
         private val KEY_AUTO_BACKUP_PERMISSION_LOST = booleanPreferencesKey("auto_backup_permission_lost")
         private val KEY_ALCOHOL_TRACKING_START_DATE_ISO = stringPreferencesKey("alcohol_tracking_start_date_iso")
+        private val KEY_WORKDAY_CALENDAR_ENABLED = booleanPreferencesKey("workday_calendar_enabled")
+        private val KEY_WORKDAY_CALENDAR_IDS = stringSetPreferencesKey("workday_calendar_ids")
+        private val KEY_WORKDAY_MATCH_KEYWORDS = stringPreferencesKey("workday_match_keywords")
+        private val KEY_WORKDAY_EXCLUDE_KEYWORDS = stringPreferencesKey("workday_exclude_keywords")
+        private val KEY_WORKDAY_LAST_SYNC_EPOCH_MS = longPreferencesKey("workday_last_sync_epoch_ms")
         private val KEY_GEMINI_MODEL = stringPreferencesKey("gemini_model")
 
         private fun priorityKey(category: MetricSourceCategory) =

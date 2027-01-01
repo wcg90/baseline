@@ -65,6 +65,14 @@ enum class ImpactCategory(val title: String, val subtitle: String) {
         title = "Alcohol 48h Recovery Tail",
         subtitle = "Day D drinks vs. Day D+2 recovery & sleep (sober on D+1)",
     ),
+    WORKDAY(
+        title = "After a Workday",
+        subtitle = "Day D worked vs. Day Off → Day D+1 recovery & sleep",
+    ),
+    WORK_TOMORROW(
+        title = "Night Before Work",
+        subtitle = "Waking up on a workday vs. day off → overnight sleep & morning recovery",
+    ),
 }
 
 data class ImpactBucket(
@@ -167,6 +175,8 @@ data class SameDayRecoveryMoodAnalysis(
     val baselineLabel: String,
     val buckets: List<SameDayMoodBucket>,
     val pairedDaysCount: Int,
+    val title: String = "Same-Day Recovery → Mood",
+    val subtitle: String = "Morning recovery vs. same-day Valence pleasantness & energy (1–6)",
 ) {
     val bestPValue: Double?
         get() = buckets

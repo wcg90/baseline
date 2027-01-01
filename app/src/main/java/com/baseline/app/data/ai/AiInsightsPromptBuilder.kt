@@ -14,6 +14,7 @@ import com.baseline.app.domain.model.TopImpactFinding
 import com.baseline.app.domain.model.TrendsPeriodInsight
 import com.baseline.app.domain.model.WeeklyRecapInsight
 import com.baseline.app.domain.model.WeightUnit
+import com.baseline.app.domain.model.WorkdayFilter
 import com.baseline.app.domain.scoring.AlcoholTrackingPolicy
 import com.baseline.app.domain.scoring.BpTwoWindowSummary
 import com.baseline.app.domain.scoring.PearsonCorrelationResult
@@ -159,10 +160,15 @@ object AiInsightsPromptBuilder {
         moodNextDayGroup: ImpactAnalysisGroup?,
         sameDayRecoveryMood: SameDayRecoveryMoodAnalysis?,
         habitsAnalysis: HabitsImpactAnalysis?,
+        workdayFilter: WorkdayFilter = WorkdayFilter.ALL,
+        workdaySameDayMood: SameDayRecoveryMoodAnalysis? = null,
     ): JSONObject = JSONObject().apply {
         put("window", windowLabel)
         put("synced_days", syncedDaysCount)
         put("sober_days_only", soberDaysOnly)
+        if (workdayFilter != WorkdayFilter.ALL) {
+            put("workday_filter", workdayFilter.label)
+        }
         put("habit_outcome_metric", habitOutcome.label)
 
         if (topFindings.isNotEmpty()) {
@@ -228,6 +234,23 @@ object AiInsightsPromptBuilder {
             }
         }
 
+        if (workdaySameDayMood != null) {
+            val workBucket = workdaySameDayMood.buckets.firstOrNull { !it.isBaseline && it.isReady }
+            if (workBucket != null) {
+                put(
+                    "workday_to_same_day_mood",
+                    JSONObject().apply {
+                        put("baseline", workdaySameDayMood.baselineLabel)
+                        put("comparison", workBucket.label)
+                        put("n", workBucket.sampleCount)
+                        workBucket.deltaPleasantness?.let { put("delta_pleasantness", roundTo(it, 2)) }
+                        workBucket.deltaEnergy?.let { put("delta_energy", roundTo(it, 2)) }
+                        put("confidence", workBucket.confidence.label)
+                    },
+                )
+            }
+        }
+
         val readyHabits = habitsAnalysis?.readyHabits.orEmpty()
         if (readyHabits.isNotEmpty()) {
             val arr = JSONArray()
@@ -273,6 +296,7 @@ object AiInsightsPromptBuilder {
         compareOverlayLabel: String?,
         compareLagLabel: String?,
         compareCorrelation: PearsonCorrelationResult?,
+        workdaysByDate: Map<String, Boolean> = emptyMap(),
     ): JSONObject {
         val sorted = days.sortedBy { it.date }
         val mid = (sorted.size / 2).coerceAtLeast(1)
@@ -399,6 +423,10 @@ object AiInsightsPromptBuilder {
                     },
                 )
             }
+
+            buildWorkdayVsDayOffJson(sorted, workdaysByDate, moodsByDate)?.let {
+                put("workday_vs_day_off", it)
+            }
         }
     }
 
@@ -415,6 +443,7 @@ object AiInsightsPromptBuilder {
         regimenLinked: Boolean = false,
         habits: List<HabitInfo> = emptyList(),
         habitLogs: List<HabitLogDay> = emptyList(),
+        workdaysByDate: Map<String, Boolean> = emptyMap(),
     ): JSONObject {
         val eligible = allDays.filter { !it.date.isAfter(referenceDate) }.sortedBy { it.date }
         val thisStart = referenceDate.minusDays(6)
@@ -513,7 +542,42 @@ object AiInsightsPromptBuilder {
                     }
                 }
             }
+
+            if (workdaysByDate.isNotEmpty()) {
+                val moodsMap = if (valenceLinked) moods.associateBy { it.dateIso } else emptyMap()
+                buildWorkdayVsDayOffJson(thisWeek, workdaysByDate, moodsMap)?.let {
+                    put("workday_vs_day_off", it)
+                }
+            }
         }
+    }
+
+    private fun buildWorkdayVsDayOffJson(
+        days: List<DailyMetricSnapshot>,
+        workdaysByDate: Map<String, Boolean>,
+        moodsByDate: Map<String, MoodDaySnapshot>,
+    ): JSONObject? {
+        if (workdaysByDate.isEmpty()) return null
+        val workdays = days.filter { workdaysByDate[it.dateIso] == true }
+        val daysOff = days.filter { workdaysByDate[it.dateIso] == false }
+        if (workdays.isEmpty() || daysOff.isEmpty()) return null
+
+        fun summarize(bucket: List<DailyMetricSnapshot>): JSONObject = JSONObject().apply {
+            put("days", bucket.size)
+            bucket.mapNotNull { it.recoveryScore }.takeIf { it.isNotEmpty() }?.let {
+                put("avg_recovery_pct", roundTo(it.average(), 1))
+            }
+            bucket.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.let { m -> m / 60.0 } }
+                .takeIf { it.isNotEmpty() }
+                ?.let { put("avg_sleep_hours", roundTo(it.average(), 1)) }
+            bucket.mapNotNull { moodsByDate[it.dateIso]?.avgPleasantness }
+                .takeIf { it.isNotEmpty() }
+                ?.let { put("avg_mood_pleasantness", roundTo(it.average(), 2)) }
+        }
+
+        return JSONObject()
+            .put("workdays", summarize(workdays))
+            .put("days_off", summarize(daysOff))
     }
 
     fun parseImpactsPlaybook(

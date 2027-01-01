@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
@@ -342,6 +343,8 @@ private fun categoryIcon(category: ImpactCategory) = when (category) {
     ImpactCategory.CONSECUTIVE_SHORT_SLEEP -> Icons.Outlined.Bedtime
     ImpactCategory.CONSECUTIVE_HIGH_STRAIN -> Icons.Outlined.LocalFireDepartment
     ImpactCategory.ALCOHOL_48H_TAIL -> Icons.Outlined.LocalBar
+    ImpactCategory.WORKDAY -> Icons.Outlined.WorkOutline
+    ImpactCategory.WORK_TOMORROW -> Icons.Outlined.Bedtime
 }
 
 @Composable
@@ -603,9 +606,9 @@ internal fun SameDayRecoveryMoodCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Column {
-                    Text("Same-Day Recovery → Mood", style = MaterialTheme.typography.titleMedium)
+                    Text(analysis.title, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "Morning recovery vs. same-day Valence pleasantness & energy (1–6)",
+                        text = analysis.subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

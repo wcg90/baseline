@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.outlined.NoDrinks
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Weekend
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
@@ -68,6 +72,7 @@ import com.baseline.app.data.ai.AiInsightsRepository
 import com.baseline.app.data.ai.GeminiApiKeyStore
 import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.bridge.ExternalBridgeRepository
+import com.baseline.app.data.calendar.WorkdayRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.data.preferences.GeminiModelOption
@@ -86,6 +91,7 @@ import com.baseline.app.domain.model.ImpactsWindow
 import com.baseline.app.domain.model.SameDayMoodBucket
 import com.baseline.app.domain.model.SameDayRecoveryMoodAnalysis
 import com.baseline.app.domain.model.TopImpactFinding
+import com.baseline.app.domain.model.WorkdayFilter
 import com.baseline.app.domain.scoring.AlcoholTrackingPolicy
 import com.baseline.app.domain.scoring.ImpactConfidence
 import com.baseline.app.domain.scoring.ImpactsCalculator
@@ -118,6 +124,8 @@ data class ImpactsUiState(
     val window: ImpactsWindow = ImpactsWindow.ALL,
     val soberDaysOnly: Boolean = false,
     val significantOnly: Boolean = false,
+    val workdayFilter: WorkdayFilter = WorkdayFilter.ALL,
+    val hasWorkdayData: Boolean = false,
     val habitOutcome: HabitOutcomeMetric = HabitOutcomeMetric.RECOVERY,
     val availableHabitOutcomes: List<HabitOutcomeMetric> = listOf(HabitOutcomeMetric.RECOVERY),
     val groups: List<ImpactAnalysisGroup> = emptyList(),
@@ -127,6 +135,7 @@ data class ImpactsUiState(
     val valencePermissionLost: Boolean = false,
     val moodNextDayGroup: ImpactAnalysisGroup? = null,
     val sameDayRecoveryMood: SameDayRecoveryMoodAnalysis? = null,
+    val workdaySameDayMood: SameDayRecoveryMoodAnalysis? = null,
     val regimenLinked: Boolean = false,
     val regimenStaleDays: Long? = null,
     val regimenPermissionLost: Boolean = false,
@@ -166,6 +175,15 @@ private sealed interface MoodCardItem {
         override val pairedDaysCount: Int = analysis.pairedDaysCount
         override val canonicalOrder: Int = 1
     }
+
+    data class WorkdaySameDay(val analysis: SameDayRecoveryMoodAnalysis) : MoodCardItem {
+        override val key: String = "workday_same_day_mood"
+        override val bestConfidence: ImpactConfidence = analysis.bestConfidence
+        override val bestImpactMagnitude: Double? = analysis.bestImpactMagnitude
+        override val bestPValue: Double? = analysis.bestPValue
+        override val pairedDaysCount: Int = analysis.pairedDaysCount
+        override val canonicalOrder: Int = 2
+    }
 }
 
 private data class BridgeBundle(
@@ -181,11 +199,13 @@ private data class BridgeBundle(
     val moods: List<com.baseline.app.domain.model.MoodDaySnapshot>,
     val habits: List<HabitInfo>,
     val habitLogs: List<com.baseline.app.domain.model.HabitLogDay>,
+    val workdaysByDate: Map<String, Boolean>,
 )
 
 private data class ImpactsControls(
     val soberDaysOnly: Boolean = false,
     val significantOnly: Boolean = false,
+    val workdayFilter: WorkdayFilter = WorkdayFilter.ALL,
     val window: ImpactsWindow = ImpactsWindow.ALL,
     val habitOutcome: HabitOutcomeMetric = HabitOutcomeMetric.RECOVERY,
 )
@@ -197,6 +217,7 @@ class ImpactsViewModel(
     preferencesRepository: BaselinePreferencesRepository,
     geminiApiKeyStore: GeminiApiKeyStore,
     private val aiInsightsRepository: AiInsightsRepository,
+    workdayRepository: WorkdayRepository,
 ) : ViewModel() {
     private val controls = MutableStateFlow(ImpactsControls())
     private val isGeneratingPlaybook = MutableStateFlow(false)
@@ -207,7 +228,8 @@ class ImpactsViewModel(
         externalBridgeRepository.moodFlow,
         externalBridgeRepository.habitMetaFlow,
         externalBridgeRepository.habitDailyFlow,
-    ) { prefs, moods, habits, logs ->
+        workdayRepository.workdayFlagsByDateFlow,
+    ) { prefs, moods, habits, logs, workdays ->
         BridgeBundle(
             prefsValenceLinked = prefs.isLinked(ExternalSource.VALENCE),
             prefsRegimenLinked = prefs.isLinked(ExternalSource.REGIMEN),
@@ -221,6 +243,7 @@ class ImpactsViewModel(
             moods = moods,
             habits = habits,
             habitLogs = logs,
+            workdaysByDate = workdays,
         )
     }
 
@@ -232,6 +255,8 @@ class ImpactsViewModel(
         val excludeAlcohol = ctrl.soberDaysOnly
         val window = ctrl.window
         val habitOutcome = ctrl.habitOutcome
+        val hasWorkdayData = bridge.workdaysByDate.isNotEmpty()
+        val effectiveWorkdayFilter = if (hasWorkdayData) ctrl.workdayFilter else WorkdayFilter.ALL
         val sorted = allDays.sortedBy { it.date }
         val effectiveAlcoholStartDate = AlcoholTrackingPolicy.resolveStartDate(
             allDays = sorted,
@@ -244,6 +269,11 @@ class ImpactsViewModel(
         } else {
             bridge.moods
         }
+        val windowWorkdays = if (window.days != null) {
+            bridge.workdaysByDate.filterKeys { it in allowedDates }
+        } else {
+            bridge.workdaysByDate
+        }
         val zone = ZoneId.systemDefault()
         val nowMs = System.currentTimeMillis()
         val groups = ImpactsCalculator.analyze(
@@ -252,6 +282,8 @@ class ImpactsViewModel(
             excludeAlcoholConfounders = excludeAlcohol,
             sleepTargetMinutes = bridge.sleepTargetMinutes,
             alcoholTrackingStartDate = effectiveAlcoholStartDate,
+            workdaysByDate = windowWorkdays,
+            workdayFilter = effectiveWorkdayFilter,
         )
         val moodNextDay = if (bridge.prefsValenceLinked) {
             ImpactsCalculator.analyzeMoodNextDay(
@@ -259,6 +291,8 @@ class ImpactsViewModel(
                 moods = windowMoods,
                 excludeAlcoholConfounders = excludeAlcohol,
                 alcoholTrackingStartDate = effectiveAlcoholStartDate,
+                workdaysByDate = windowWorkdays,
+                workdayFilter = effectiveWorkdayFilter,
             )
         } else {
             null
@@ -267,6 +301,19 @@ class ImpactsViewModel(
             ImpactsCalculator.analyzeSameDayRecoveryToMood(
                 days = days,
                 moods = windowMoods,
+                excludeAlcoholConfounders = excludeAlcohol,
+                alcoholTrackingStartDate = effectiveAlcoholStartDate,
+                workdaysByDate = windowWorkdays,
+                workdayFilter = effectiveWorkdayFilter,
+            )
+        } else {
+            null
+        }
+        val workdaySameDayMood = if (bridge.prefsValenceLinked && windowWorkdays.isNotEmpty()) {
+            ImpactsCalculator.analyzeWorkdayToSameDayMood(
+                days = days,
+                moods = windowMoods,
+                workdaysByDate = windowWorkdays,
                 excludeAlcoholConfounders = excludeAlcohol,
                 alcoholTrackingStartDate = effectiveAlcoholStartDate,
             )
@@ -283,6 +330,8 @@ class ImpactsViewModel(
                 excludeAlcoholConfounders = excludeAlcohol,
                 moods = if (bridge.prefsValenceLinked) windowMoods else emptyList(),
                 alcoholTrackingStartDate = effectiveAlcoholStartDate,
+                workdaysByDate = windowWorkdays,
+                workdayFilter = effectiveWorkdayFilter,
             )
         } else {
             null
@@ -312,6 +361,7 @@ class ImpactsViewModel(
             sameDayRecoveryMood = sameDayMood,
             habitsAnalysis = sortedHabitsAnalysis,
             habitOutcome = effectiveOutcome,
+            workdaySameDayMood = workdaySameDayMood,
         )
         val hiddenHabits = bridge.habits.filter { !it.isArchived && it.hiddenInImpacts }
 
@@ -320,6 +370,8 @@ class ImpactsViewModel(
             window = window,
             soberDaysOnly = excludeAlcohol,
             significantOnly = ctrl.significantOnly,
+            workdayFilter = effectiveWorkdayFilter,
+            hasWorkdayData = hasWorkdayData,
             habitOutcome = effectiveOutcome,
             availableHabitOutcomes = availableOutcomes,
             groups = groups,
@@ -329,6 +381,7 @@ class ImpactsViewModel(
             valencePermissionLost = bridge.valencePermissionLost,
             moodNextDayGroup = moodNextDay,
             sameDayRecoveryMood = sameDayMood,
+            workdaySameDayMood = workdaySameDayMood,
             regimenLinked = bridge.prefsRegimenLinked,
             regimenStaleDays = ExternalBridgeFreshness.staleDaysIfStale(bridge.regimenExportMs, nowMs),
             regimenPermissionLost = bridge.regimenPermissionLost,
@@ -343,7 +396,7 @@ class ImpactsViewModel(
     private val playbookFlow = coreUiFlow
         .combine(controls) { core, _ ->
             val latest = core.latestDateIso ?: return@combine null
-            "impacts:${core.window.name}:sober=${core.soberDaysOnly}:outcome=${core.habitOutcome.name}:${core.selectedGeminiModel.name}:$latest"
+            "impacts:${core.window.name}:sober=${core.soberDaysOnly}:workday=${core.workdayFilter.name}:outcome=${core.habitOutcome.name}:${core.selectedGeminiModel.name}:$latest"
         }
         .distinctUntilChanged()
         .flatMapLatest { key ->
@@ -374,6 +427,14 @@ class ImpactsViewModel(
         controls.update { it.copy(significantOnly = !it.significantOnly) }
     }
 
+    fun setWorkdayFilter(filter: WorkdayFilter) {
+        playbookError.value = null
+        controls.update { current ->
+            val next = if (current.workdayFilter == filter) WorkdayFilter.ALL else filter
+            current.copy(workdayFilter = next)
+        }
+    }
+
     fun setWindow(window: ImpactsWindow) {
         playbookError.value = null
         controls.update { it.copy(window = window) }
@@ -394,7 +455,7 @@ class ImpactsViewModel(
         if (isGeneratingPlaybook.value) return
         val current = coreUiFlow.value
         val latest = current.latestDateIso ?: return
-        val cacheKey = "impacts:${current.window.name}:sober=${current.soberDaysOnly}:outcome=${current.habitOutcome.name}:${current.selectedGeminiModel.name}:$latest"
+        val cacheKey = "impacts:${current.window.name}:sober=${current.soberDaysOnly}:workday=${current.workdayFilter.name}:outcome=${current.habitOutcome.name}:${current.selectedGeminiModel.name}:$latest"
         val json = AiInsightsPromptBuilder.buildImpactsPlaybookJson(
             windowLabel = current.window.label,
             syncedDaysCount = current.syncedDaysCount,
@@ -405,6 +466,8 @@ class ImpactsViewModel(
             moodNextDayGroup = current.moodNextDayGroup,
             sameDayRecoveryMood = current.sameDayRecoveryMood,
             habitsAnalysis = current.habitsAnalysis,
+            workdayFilter = current.workdayFilter,
+            workdaySameDayMood = current.workdaySameDayMood,
         )
         viewModelScope.launch {
             isGeneratingPlaybook.value = true
@@ -420,6 +483,7 @@ class ImpactsViewModel(
         }
     }
 }
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImpactsScreen(
     viewModel: ImpactsViewModel,
@@ -443,10 +507,11 @@ fun ImpactsScreen(
     val visibleCoreGroups = remember(readyGroups, state.significantOnly) {
         if (state.significantOnly) readyGroups.filter { it.bestPValue!! < 0.15 } else readyGroups
     }
-    val allMoodCards = remember(state.moodNextDayGroup, state.sameDayRecoveryMood) {
+    val allMoodCards = remember(state.moodNextDayGroup, state.sameDayRecoveryMood, state.workdaySameDayMood) {
         buildList {
             state.moodNextDayGroup?.let { add(MoodCardItem.NextDay(it)) }
             state.sameDayRecoveryMood?.let { add(MoodCardItem.SameDay(it)) }
+            state.workdaySameDayMood?.let { add(MoodCardItem.WorkdaySameDay(it)) }
         }.sortedWith(
             compareBy<MoodCardItem>(
                 { it.bestConfidence.ordinal },
@@ -531,10 +596,10 @@ fun ImpactsScreen(
                         }
                     }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     FilterChip(
                         selected = state.soberDaysOnly,
@@ -560,6 +625,40 @@ fun ImpactsScreen(
                             )
                         },
                     )
+                    if (state.hasWorkdayData) {
+                        FilterChip(
+                            selected = state.workdayFilter == WorkdayFilter.WORKDAYS,
+                            onClick = { viewModel.setWorkdayFilter(WorkdayFilter.WORKDAYS) },
+                            label = { Text("Workdays") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.WorkOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = state.workdayFilter == WorkdayFilter.DAYS_OFF,
+                            onClick = { viewModel.setWorkdayFilter(WorkdayFilter.DAYS_OFF) },
+                            label = { Text("Days off") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Weekend,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        )
+                    }
+                }
+                val filterParts = buildList {
+                    if (state.soberDaysOnly) add("sober days")
+                    when (state.workdayFilter) {
+                        WorkdayFilter.WORKDAYS -> add("workdays only")
+                        WorkdayFilter.DAYS_OFF -> add("days off only")
+                        WorkdayFilter.ALL -> Unit
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -569,13 +668,13 @@ fun ImpactsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (state.soberDaysOnly) {
-                            "Excluding drinking & untracked days from non-Alcohol cards."
+                        text = if (filterParts.isNotEmpty()) {
+                            "Filtered to ${filterParts.joinToString(" · ")} on non-confounder cards."
                         } else {
                             "Sorted by confidence, then impact size"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (state.soberDaysOnly) {
+                        color = if (filterParts.isNotEmpty()) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -733,6 +832,10 @@ fun ImpactsScreen(
                         modifier = Modifier.animateItem(),
                     )
                     is MoodCardItem.SameDay -> SameDayRecoveryMoodCard(
+                        analysis = card.analysis,
+                        modifier = Modifier.animateItem(),
+                    )
+                    is MoodCardItem.WorkdaySameDay -> SameDayRecoveryMoodCard(
                         analysis = card.analysis,
                         modifier = Modifier.animateItem(),
                     )

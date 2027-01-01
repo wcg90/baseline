@@ -40,6 +40,8 @@ data class ExternalCsvContext(
     val habitLogsByDate: Map<String, List<HabitLogDay>> = emptyMap(),
     val regimenExportDate: LocalDate? = null,
     val alcoholTrackingStartDate: LocalDate? = null,
+    val workdayLinked: Boolean = false,
+    val workdaysByDate: Map<String, Boolean> = emptyMap(),
 )
 
 object GeminiShareLauncher {
@@ -61,6 +63,7 @@ object GeminiShareLauncher {
         val extras = buildList {
             if (externalContext.valenceLinked) add("Valence mood")
             if (externalContext.regimenLinked) add("Regimen habit completion")
+            if (externalContext.workdayLinked) add("workday schedule")
         }
         val extraPhrase = if (extras.isNotEmpty()) ", plus ${extras.joinToString(" and ")}" else ""
 
@@ -123,6 +126,9 @@ object GeminiShareLauncher {
             if (externalContext.regimenLinked) {
                 add("habits_completed_pct")
             }
+            if (externalContext.workdayLinked) {
+                add("is_workday")
+            }
         }
         sb.appendLine(headerCols.joinToString(","))
 
@@ -171,6 +177,14 @@ object GeminiShareLauncher {
                         regimenExportDate = externalContext.regimenExportDate,
                     )
                     add(pct.fmt(0))
+                }
+                if (externalContext.workdayLinked) {
+                    val worked = externalContext.workdaysByDate[d.dateIso]
+                    add(when (worked) {
+                        true -> "1"
+                        false -> "0"
+                        null -> ""
+                    })
                 }
             }
             sb.appendLine(row.joinToString(","))

@@ -15,6 +15,7 @@ import com.baseline.app.domain.model.ImpactCategory
 import com.baseline.app.domain.model.MoodDaySnapshot
 import com.baseline.app.domain.model.SameDayMoodBucket
 import com.baseline.app.domain.model.SameDayRecoveryMoodAnalysis
+import com.baseline.app.domain.model.WorkdayFilter
 import com.baseline.app.domain.scoring.ImpactConfidence
 import com.baseline.app.domain.scoring.ImpactsCalculator
 import org.junit.Assert.assertEquals
@@ -1087,5 +1088,93 @@ class ImpactsCalculatorTest {
         assertEquals(5, any.sampleCount)
         assertEquals(62.0, any.avgRecovery!!, 0.01)
         assertEquals(-18.0, any.deltaRecovery!!, 0.01)
+    }
+
+    @Test
+    fun workday_computesNextDayAndNightBeforeWorkImpacts() {
+        val base = LocalDate.of(2026, 12, 1)
+        val days = mutableListOf<DailyMetricSnapshot>()
+        val workdays = mutableMapOf<String, Boolean>()
+        // Days 0..4: days off (morning rec 82, sleep 480)
+        // Days 5..9: workdays (morning rec 64, sleep 420)
+        // Day 10: day off (morning rec 64 because Day 9 was a workday!)
+        for (i in 0..10) {
+            val d = base.plusDays(i.toLong())
+            val isWork = i in 5..9
+            workdays[d.toString()] = isWork
+            days.add(
+                DailyMetricSnapshot(
+                    dateIso = d.toString(),
+                    recoveryScore = if (i in 0..4) 82.0 else 64.0,
+                    sleepMinutes = if (isWork) 420 else 480,
+                ),
+            )
+        }
+        val groups = ImpactsCalculator.analyze(days, zone, workdaysByDate = workdays)
+        val afterWork = groups.first { it.category == ImpactCategory.WORKDAY }
+        val workBucket = afterWork.buckets.first { it.id == "wd_next_work" }
+        assertTrue(workBucket.isReady)
+        assertEquals(5, workBucket.sampleCount)
+        assertEquals(64.0, workBucket.avgRecovery!!, 0.01)
+
+        val nightBefore = groups.first { it.category == ImpactCategory.WORK_TOMORROW }
+        val workMorning = nightBefore.buckets.first { it.id == "wd_eve_work" }
+        assertTrue(workMorning.isReady)
+        assertEquals(5, workMorning.sampleCount)
+        assertEquals(-60.0, workMorning.deltaSleepMinutes!!, 0.01)
+    }
+
+    @Test
+    fun workday_sameDayMoodAndConfounderFilter() {
+        val base = LocalDate.of(2026, 12, 1)
+        val days = mutableListOf<DailyMetricSnapshot>()
+        val moods = mutableListOf<MoodDaySnapshot>()
+        val workdays = mutableMapOf<String, Boolean>()
+        for (i in 0..11) {
+            val d = base.plusDays(i.toLong())
+            val isWork = i >= 6
+            workdays[d.toString()] = isWork
+            days.add(
+                DailyMetricSnapshot(
+                    dateIso = d.toString(),
+                    steps = if (i % 2 == 0) 12_000L else 3_000L,
+                    recoveryScore = 70.0,
+                ),
+            )
+            moods.add(
+                MoodDaySnapshot(
+                    dateIso = d.toString(),
+                    avgPleasantness = if (isWork) 3.2 else 4.8,
+                    avgEnergy = if (isWork) 3.5 else 4.2,
+                    checkInCount = 2,
+                    dominantQuadrant = if (isWork) "LOW_UNPLEASANT" else "HIGH_PLEASANT",
+                    lowPleasantnessCount = if (isWork) 1 else 0,
+                ),
+            )
+        }
+        val wdMood = ImpactsCalculator.analyzeWorkdayToSameDayMood(days, moods, workdays)
+        assertNotNull(wdMood)
+        assertEquals("Workday → Mood", wdMood!!.title)
+        val workBucket = wdMood.buckets.first { it.id == "wd_mood_work" }
+        assertTrue(workBucket.isReady)
+        assertEquals(-1.6, workBucket.deltaPleasantness!!, 0.01)
+
+        // WorkdayFilter.WORKDAYS keeps only days 6..11 (paired D->D+1: 6->7, 7->8, 8->9, 9->10, 10->11 = 5 pairs)
+        val filteredActivity = ImpactsCalculator.analyze(
+            days = days,
+            zoneId = zone,
+            workdaysByDate = workdays,
+            workdayFilter = WorkdayFilter.WORKDAYS,
+        ).first { it.category == ImpactCategory.ACTIVITY }
+        assertEquals(5, filteredActivity.pairedDaysCount)
+
+        // Workday card itself is NEVER filtered out by WorkdayFilter.WORKDAYS
+        val filteredWorkday = ImpactsCalculator.analyze(
+            days = days,
+            zoneId = zone,
+            workdaysByDate = workdays,
+            workdayFilter = WorkdayFilter.WORKDAYS,
+        ).first { it.category == ImpactCategory.WORKDAY }
+        assertEquals(11, filteredWorkday.pairedDaysCount)
     }
 }

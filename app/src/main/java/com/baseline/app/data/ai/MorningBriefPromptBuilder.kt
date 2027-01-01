@@ -33,6 +33,7 @@ data class MorningBriefPromptContext(
     val regimenLinked: Boolean = false,
     val habits: List<HabitInfo> = emptyList(),
     val habitLogs: List<HabitLogDay> = emptyList(),
+    val workdaysByDate: Map<String, Boolean> = emptyMap(),
 )
 
 /**
@@ -129,6 +130,12 @@ object MorningBriefPromptBuilder {
         }
         today.restingHrBpm?.takeIf { it.isFinite() }?.let {
             obj.put("rhr_bpm", roundTo(it, 1))
+        }
+        context.workdaysByDate[context.referenceDate.toString()]?.let {
+            obj.put("is_workday", it)
+        }
+        context.workdaysByDate[context.referenceDate.minusDays(1).toString()]?.let {
+            obj.put("worked_yesterday", it)
         }
 
         val flags = ScoringEngine.computeHealthMonitor(today, prior60, context.weightUnit)

@@ -91,4 +91,66 @@ class BaselineDatabaseMigrationTest {
         )
         assertEquals("cacheKey", cacheTable.getJSONObject("primaryKey").getJSONArray("columnNames").getString(0))
     }
+
+    @Test
+    fun migration5To6_matchesExportedRoomSchema() {
+        assertEquals(5, MIGRATION_5_6.startVersion)
+        assertEquals(6, MIGRATION_5_6.endVersion)
+
+        val executedSql = mutableListOf<String>()
+        val dbProxy = Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java),
+        ) { _, method, args ->
+            if (method.name == "execSQL" && args != null && args.isNotEmpty()) {
+                executedSql.add(args[0] as String)
+            }
+            null
+        } as SupportSQLiteDatabase
+
+        MIGRATION_5_6.migrate(dbProxy)
+        assertEquals(1, executedSql.size)
+
+        val v5File = resolveSchemaFile(5)
+        val v6File = resolveSchemaFile(6)
+        assertTrue("Expected v5 schema file at ${v5File.path}", v5File.exists())
+        assertTrue("Expected v6 schema file at ${v6File.path}", v6File.exists())
+
+        val v5Db = JSONObject(v5File.readText()).getJSONObject("database")
+        val v6Db = JSONObject(v6File.readText()).getJSONObject("database")
+        assertEquals(5, v5Db.getInt("version"))
+        assertEquals(6, v6Db.getInt("version"))
+
+        val v5Tables = v5Db.getJSONArray("entities").let { arr ->
+            (0 until arr.length()).associate {
+                val obj = arr.getJSONObject(it)
+                obj.getString("tableName") to obj.getString("createSql")
+            }
+        }
+        val v6Tables = v6Db.getJSONArray("entities").let { arr ->
+            (0 until arr.length()).associate {
+                val obj = arr.getJSONObject(it)
+                obj.getString("tableName") to obj
+            }
+        }
+
+        // All v5 tables must remain unchanged in v6.
+        for ((tableName, v5Sql) in v5Tables) {
+            assertTrue("Missing v5 table $tableName in v6 schema", v6Tables.containsKey(tableName))
+            assertEquals(v5Sql, v6Tables[tableName]!!.getString("createSql"))
+        }
+
+        // Verify workday_daily table.
+        val workdayTable = v6Tables["workday_daily"]
+        assertTrue("Expected workday_daily in v6 schema", workdayTable != null)
+        val expectedWorkdaySql = workdayTable!!.getString("createSql")
+            .replace("\${TABLE_NAME}", "workday_daily")
+        assertEquals(expectedWorkdaySql, executedSql[0])
+        val workdayFields = workdayTable.getJSONArray("fields")
+        assertEquals(
+            setOf("dateIso", "isWorkday", "source", "updatedAtEpochMs"),
+            (0 until workdayFields.length()).map { workdayFields.getJSONObject(it).getString("columnName") }.toSet(),
+        )
+        assertEquals("dateIso", workdayTable.getJSONObject("primaryKey").getJSONArray("columnNames").getString(0))
+    }
 }

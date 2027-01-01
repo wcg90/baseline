@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.baseline.app.data.calendar.WorkdayRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.repository.BaselineRepository
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,7 @@ class BaselineBackupRepository(
     context: Context,
     private val baselineRepository: BaselineRepository,
     private val preferencesRepository: BaselinePreferencesRepository,
+    private val workdayRepository: WorkdayRepository? = null,
 ) {
     private val appContext = context.applicationContext
     private val contentResolver = appContext.contentResolver
@@ -114,6 +116,11 @@ class BaselineBackupRepository(
             if (parsed.settings.hasAlcoholTrackingStartDate) {
                 preferencesRepository.setAlcoholTrackingStartDate(parsed.settings.alcoholTrackingStartDateIso)
             }
+            parsed.settings.workdayCalendarEnabled?.let { preferencesRepository.setWorkdayCalendarEnabled(it) }
+            parsed.settings.workdayCalendarIds?.let { preferencesRepository.setWorkdayCalendarIds(it) }
+            parsed.settings.workdayMatchKeywords?.let { preferencesRepository.setWorkdayMatchKeywords(it) }
+            parsed.settings.workdayExcludeKeywords?.let { preferencesRepository.setWorkdayExcludeKeywords(it) }
+            workdayRepository?.restoreFromBackup(parsed.workdayDays)
             baselineRepository.restoreSnapshots(parsed.days)
             BackupResult.Success(parsed.days.size, parsed.exportedAtMs)
         } catch (e: IllegalArgumentException) {
@@ -141,8 +148,9 @@ class BaselineBackupRepository(
         return try {
             val prefs = preferencesRepository.preferencesFlow.first()
             val days = baselineRepository.getAllDays()
+            val workdayDays = workdayRepository?.getAllWorkdays().orEmpty()
             val nowMs = System.currentTimeMillis()
-            val json = BaselineBackupCodec.encode(days, prefs, nowMs)
+            val json = BaselineBackupCodec.encode(days, prefs, nowMs, workdayDays = workdayDays)
             withContext(Dispatchers.IO) {
                 val stream = contentResolver.openOutputStream(uri, "wt")
                     ?: throw IllegalStateException("Output stream returned null.")

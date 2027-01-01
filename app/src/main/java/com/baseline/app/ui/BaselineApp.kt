@@ -163,10 +163,13 @@ fun BaselineApp(
                                         allDays = days,
                                         configuredStartDateIso = prefs.alcoholTrackingStartDateIso,
                                     )
+                                    val workdaysByDate = container.workdayRepository.getWorkdayFlagsByDate()
+                                    val workdayLinked = workdaysByDate.isNotEmpty()
                                     val impactGroups = ImpactsCalculator.analyze(
                                         days = days,
                                         sleepTargetMinutes = prefs.sleepTargetMinutes,
                                         alcoholTrackingStartDate = effectiveAlcoholStartDate,
+                                        workdaysByDate = workdaysByDate,
                                     )
                                     val summaryLines = impactGroups.flatMap { group ->
                                         group.buckets.filter { !it.isBaseline && it.isReady && it.deltaRecovery != null }
@@ -187,6 +190,8 @@ fun BaselineApp(
                                         habitLogsByDate = habitLogsByDate,
                                         regimenExportDate = exportDate,
                                         alcoholTrackingStartDate = effectiveAlcoholStartDate,
+                                        workdayLinked = workdayLinked,
+                                        workdaysByDate = workdaysByDate,
                                     )
                                     showGeminiSheet = true
                                 }

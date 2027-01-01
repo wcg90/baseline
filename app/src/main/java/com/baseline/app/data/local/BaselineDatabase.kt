@@ -15,8 +15,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExternalHabitDailyEntity::class,
         MorningBriefInsightEntity::class,
         AiInsightCacheEntity::class,
+        WorkdayEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class BaselineDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class BaselineDatabase : RoomDatabase() {
     abstract fun externalBridgeDao(): ExternalBridgeDao
     abstract fun morningBriefInsightDao(): MorningBriefInsightDao
     abstract fun aiInsightCacheDao(): AiInsightCacheDao
+    abstract fun workdayDao(): WorkdayDao
 
     companion object {
         const val DATABASE_NAME = "baseline.db"
@@ -34,7 +36,7 @@ abstract class BaselineDatabase : RoomDatabase() {
                 BaselineDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
         }
     }
@@ -138,3 +140,21 @@ val MIGRATION_4_5: Migration = object : Migration(4, 5) {
         )
     }
 }
+
+/**
+ * v5 -> v6: adds workday_daily table for CalendarContract-synced and manual workday overrides.
+ * `daily_metrics` remains strictly Health Connect data.
+ */
+val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `workday_daily` (" +
+                "`dateIso` TEXT NOT NULL, " +
+                "`isWorkday` INTEGER NOT NULL, " +
+                "`source` TEXT NOT NULL, " +
+                "`updatedAtEpochMs` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`dateIso`))",
+        )
+    }
+}
+

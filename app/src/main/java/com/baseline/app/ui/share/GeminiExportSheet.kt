@@ -137,6 +137,7 @@ fun GeminiExportBottomSheet(
             val extrasLabel = buildList {
                 if (externalContext.valenceLinked) add("Valence mood")
                 if (externalContext.regimenLinked) add("Regimen habits")
+                if (externalContext.workdayLinked) add("Workdays")
             }.joinToString(" + ")
 
             val meta = if (slice.isEmpty()) {
