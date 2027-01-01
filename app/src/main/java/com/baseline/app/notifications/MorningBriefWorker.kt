@@ -52,11 +52,13 @@ class MorningBriefWorker(
                 context = app,
                 repository = container.baselineRepository,
                 preferencesRepository = container.preferencesRepository,
+                aiRepository = container.morningBriefAiRepository,
             )
             NotificationSuiteEvaluator.evaluateAll(
                 context = app,
                 repository = container.baselineRepository,
                 preferencesRepository = container.preferencesRepository,
+                aiInsightsRepository = container.aiInsightsRepository,
             )
         } catch (_: Throwable) {
             // Ignore transient or revoked-permission errors safely.

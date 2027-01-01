@@ -53,6 +53,18 @@ enum class ImpactCategory(val title: String, val subtitle: String) {
         title = "Mood → Next-Day Recovery",
         subtitle = "Day D mood (Valence) vs. Day D+1 recovery & sleep",
     ),
+    CONSECUTIVE_SHORT_SLEEP(
+        title = "Back-to-Back Short Sleep",
+        subtitle = "2+ consecutive nights under sleep target vs. well-rested mornings",
+    ),
+    CONSECUTIVE_HIGH_STRAIN(
+        title = "Back-to-Back High Strain",
+        subtitle = "2+ consecutive high-strain days (≥ 65) → next-day recovery & sleep",
+    ),
+    ALCOHOL_48H_TAIL(
+        title = "Alcohol 48h Recovery Tail",
+        subtitle = "Day D drinks vs. Day D+2 recovery & sleep (sober on D+1)",
+    ),
 }
 
 data class ImpactBucket(

@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.baseline.app.data.ai.GeminiApiKeyStore
+import com.baseline.app.data.ai.MorningBriefAiRepository
 import com.baseline.app.data.backup.BackupResult
 import com.baseline.app.data.backup.BaselineBackupRepository
 import com.baseline.app.data.bridge.BridgeImportResult
@@ -23,6 +25,7 @@ import com.baseline.app.notifications.MorningBriefEvaluator
 import com.baseline.app.notifications.MorningBriefNotificationHelper
 import com.baseline.app.notifications.MorningBriefScheduler
 import com.baseline.app.widget.BaselineWidgetUpdater
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class BridgeUiState(
     val busySource: ExternalSource? = null,
@@ -54,6 +58,10 @@ data class SettingsUiState(
     val backup: BackupUiState = BackupUiState(),
     val regimenHabits: List<HabitInfo> = emptyList(),
     val autoAlcoholStartDateIso: String? = null,
+    val hasGeminiApiKey: Boolean = false,
+    val geminiKeyMessage: String? = null,
+    val geminiKeyError: String? = null,
+    val isSendingTestBrief: Boolean = false,
 )
 
 class SettingsViewModel(
@@ -62,6 +70,8 @@ class SettingsViewModel(
     private val healthConnectManager: HealthConnectManager,
     private val externalBridgeRepository: ExternalBridgeRepository,
     private val backupRepository: BaselineBackupRepository,
+    private val geminiApiKeyStore: GeminiApiKeyStore,
+    private val morningBriefAiRepository: MorningBriefAiRepository,
 ) : ViewModel() {
     private val hcStatus = MutableStateFlow(
         HealthConnectStatus(HealthConnectAvailability.UNAVAILABLE),
@@ -70,6 +80,9 @@ class SettingsViewModel(
     private val statusMessage = MutableStateFlow<String?>(null)
     private val bridgeState = MutableStateFlow(BridgeUiState())
     private val backupState = MutableStateFlow(BackupUiState())
+    private val geminiKeyMessage = MutableStateFlow<String?>(null)
+    private val geminiKeyError = MutableStateFlow<String?>(null)
+    private val isSendingTestBrief = MutableStateFlow(false)
 
     private val coreFlow = combine(
         preferencesRepository.preferencesFlow,
@@ -87,18 +100,42 @@ class SettingsViewModel(
         )
     }
 
+    private data class GeminiUiStatus(
+        val hasKey: Boolean,
+        val message: String?,
+        val error: String?,
+        val sendingTestBrief: Boolean,
+    )
+
+    private val geminiUiFlow = combine(
+        geminiApiKeyStore.hasKeyFlow,
+        geminiKeyMessage,
+        geminiKeyError,
+        isSendingTestBrief,
+    ) { hasKey, msg, err, sending ->
+        GeminiUiStatus(hasKey, msg, err, sending)
+    }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         coreFlow,
         bridgeState,
         backupState,
-        externalBridgeRepository.habitMetaFlow,
-        repository.allDaysFlow,
-    ) { core, bridge, backup, habits, days ->
+        combine(
+            externalBridgeRepository.habitMetaFlow,
+            repository.allDaysFlow,
+        ) { habits, days -> habits to days },
+        geminiUiFlow,
+    ) { core, bridge, backup, habitsAndDays, gemini ->
+        val (habits, days) = habitsAndDays
         core.copy(
             bridge = bridge,
             backup = backup,
             regimenHabits = habits.filter { !it.isArchived },
             autoAlcoholStartDateIso = AlcoholTrackingPolicy.resolveStartDate(days, null)?.toString(),
+            hasGeminiApiKey = gemini.hasKey,
+            geminiKeyMessage = gemini.message,
+            geminiKeyError = gemini.error,
+            isSendingTestBrief = gemini.sendingTestBrief,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -197,17 +234,55 @@ class SettingsViewModel(
     }
 
     fun sendTestBrief(context: Context) {
+        if (isSendingTestBrief.value) return
         viewModelScope.launch {
-            val sent = MorningBriefEvaluator.sendTestBrief(
-                context = context,
-                repository = repository,
-                preferencesRepository = preferencesRepository,
-            )
-            statusMessage.value = if (sent) {
-                "Test Morning Brief sent."
-            } else {
-                "Grant notification permission to preview Morning Brief."
+            isSendingTestBrief.value = true
+            try {
+                val sent = MorningBriefEvaluator.sendTestBrief(
+                    context = context,
+                    repository = repository,
+                    preferencesRepository = preferencesRepository,
+                    aiRepository = morningBriefAiRepository,
+                )
+                statusMessage.value = if (sent) {
+                    "Test Morning Brief sent."
+                } else {
+                    "Grant notification permission to preview Morning Brief."
+                }
+            } finally {
+                isSendingTestBrief.value = false
             }
+        }
+    }
+
+    fun saveGeminiApiKey(rawKey: String) {
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            geminiKeyMessage.value = null
+            geminiKeyError.value = "Enter a valid Gemini API key."
+            return
+        }
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                geminiApiKeyStore.saveKey(trimmed)
+            }
+            if (ok) {
+                geminiKeyError.value = null
+                geminiKeyMessage.value = "API key saved securely on device."
+            } else {
+                geminiKeyMessage.value = null
+                geminiKeyError.value = "Could not store API key securely on this device."
+            }
+        }
+    }
+
+    fun clearGeminiApiKey() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                geminiApiKeyStore.clearKey()
+            }
+            geminiKeyError.value = null
+            geminiKeyMessage.value = "API key cleared."
         }
     }
 

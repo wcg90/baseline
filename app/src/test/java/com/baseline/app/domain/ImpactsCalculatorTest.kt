@@ -973,4 +973,119 @@ class ImpactsCalculatorTest {
             ImpactsCalculator.sortHabitsByPValue(listOf(h1, h2), HabitOutcomeMetric.BLOOD_PRESSURE).map { it.habit.name },
         )
     }
+
+    @Test
+    fun consecutiveShortSleep_separatesMetSingleAndBackToBackNights() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = buildList {
+            // Alternating short/long gives 1-short nights; trailing block of short nights gives 2+ consecutive short nights.
+            for (i in 0 until 20) {
+                val mins = when {
+                    i in 0..5 -> 480 // met
+                    i in 6..11 -> 380 // 6 short nights in a row: i=6 (skip? prev is met -> 1 short), i=7..11 (2+ short)
+                    i % 2 == 0 -> 470 // met
+                    else -> 390 // 1 short (prev was met)
+                }
+                val rec = when {
+                    mins >= 450 -> 80.0
+                    i in 7..11 -> 48.0 // back-to-back short
+                    else -> 64.0 // single short
+                }
+                add(
+                    DailyMetricSnapshot(
+                        dateIso = base.plusDays(i.toLong()).toString(),
+                        sleepMinutes = mins,
+                        recoveryScore = rec,
+                    ),
+                )
+            }
+        }
+        val group = ImpactsCalculator.analyze(days, zone, sleepTargetMinutes = 450)
+            .first { it.category == ImpactCategory.CONSECUTIVE_SHORT_SLEEP }
+        val met = group.buckets.first { it.id == "cons_sleep_met" }
+        val single = group.buckets.first { it.id == "cons_sleep_1" }
+        val backToBack = group.buckets.first { it.id == "cons_sleep_2_plus" }
+
+        assertTrue(met.isReady)
+        assertTrue(single.isReady)
+        assertTrue(backToBack.isReady)
+        assertEquals(-16.0, single.deltaRecovery!!, 0.01)
+        assertEquals(-32.0, backToBack.deltaRecovery!!, 0.01)
+    }
+
+    @Test
+    fun consecutiveHighStrain_separatesNormalSingleAndBackToBackDays() {
+        val base = LocalDate.of(2026, 10, 1)
+        val strains = listOf(
+            40.0, 40.0, 40.0, 40.0, 40.0, // normal days 0..4
+            75.0, 40.0, 75.0, 40.0, 75.0, 40.0, 75.0, 40.0, 75.0, // single high (5,7,9,11,13)
+            75.0, 75.0, 75.0, 75.0, 75.0, 75.0, // back-to-back high (14..19)
+            40.0, // outcome day 20
+        )
+        val days = strains.mapIndexed { i, strain ->
+            val prevStrain = if (i > 0) strains[i - 1] else 40.0
+            val prevPrevStrain = if (i > 1) strains[i - 2] else 40.0
+            val rec = when {
+                prevStrain < 65.0 -> 78.0
+                prevPrevStrain >= 65.0 -> 50.0
+                else -> 64.0
+            }
+            DailyMetricSnapshot(
+                dateIso = base.plusDays(i.toLong()).toString(),
+                strainScore = strain,
+                recoveryScore = rec,
+            )
+        }
+        val group = ImpactsCalculator.analyze(days, zone)
+            .first { it.category == ImpactCategory.CONSECUTIVE_HIGH_STRAIN }
+        val normal = group.buckets.first { it.id == "cons_strain_normal" }
+        val single = group.buckets.first { it.id == "cons_strain_1" }
+        val backToBack = group.buckets.first { it.id == "cons_strain_2_plus" }
+
+        assertTrue(normal.isReady)
+        assertTrue(single.isReady)
+        assertTrue(backToBack.isReady)
+        assertEquals(-14.0, single.deltaRecovery!!, 0.01)
+        assertEquals(-28.0, backToBack.deltaRecovery!!, 0.01)
+    }
+
+    @Test
+    fun alcohol48hTail_requiresSoberDayDPlus1AndMeasuresDayDPlus2() {
+        val base = LocalDate.of(2026, 10, 1)
+        val days = mutableListOf<DailyMetricSnapshot>()
+        // Pattern:
+        // Days 0..6: all 0 drinks -> D+2 recovery = 80
+        // Days 7, 10, 13, 16, 19: drink=3.0 followed by sober D+1 -> D+2 recovery = 62
+        // Day 22: drink=3.0 followed by DRINKING D+1 (day 23=2.0) -> MUST be excluded from 48h tail!
+        val drinkingOnD = setOf(7, 10, 13, 16, 19, 22, 23)
+        for (i in 0..24) {
+            val drinks = when {
+                i == 23 -> 2.0
+                i in drinkingOnD -> 3.0
+                else -> 0.0
+            }
+            val rec = when (i) {
+                9, 12, 15, 18, 21 -> 62.0 // D+2 after sober D+1 following drink on D
+                24 -> 20.0 // contaminated by drinking on day 23 -> must be ignored
+                else -> 80.0
+            }
+            days.add(
+                DailyMetricSnapshot(
+                    dateIso = base.plusDays(i.toLong()).toString(),
+                    alcoholDrinks = drinks,
+                    recoveryScore = rec,
+                ),
+            )
+        }
+        val group = ImpactsCalculator.analyze(days, zone, alcoholTrackingStartDate = base)
+            .first { it.category == ImpactCategory.ALCOHOL_48H_TAIL }
+        val zero = group.buckets.first { it.id == "alc48_zero" }
+        val any = group.buckets.first { it.id == "alc48_any" }
+
+        assertTrue(zero.isReady)
+        assertTrue(any.isReady)
+        assertEquals(5, any.sampleCount)
+        assertEquals(62.0, any.avgRecovery!!, 0.01)
+        assertEquals(-18.0, any.deltaRecovery!!, 0.01)
+    }
 }

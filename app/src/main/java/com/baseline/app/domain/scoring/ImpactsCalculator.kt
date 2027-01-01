@@ -83,6 +83,32 @@ object ImpactsCalculator {
                 if (sorted.any { it.nutritionProteinGrams != null }) {
                     add(analyzeProtein(sorted, byDate, minBucketSize, excludeAlcoholConfounders, resolvedAlcoholStart))
                 }
+                if (sorted.any { (it.sleepMinutes ?: 0) > 0 }) {
+                    add(
+                        analyzeConsecutiveShortSleep(
+                            sorted = sorted,
+                            byDate = byDate,
+                            minBucketSize = minBucketSize,
+                            excludeAlcoholConfounders = excludeAlcoholConfounders,
+                            sleepTargetMinutes = sleepTargetMinutes,
+                            alcoholTrackingStartDate = resolvedAlcoholStart,
+                        ),
+                    )
+                }
+                if (sorted.any { it.strainScore != null }) {
+                    add(
+                        analyzeConsecutiveHighStrain(
+                            sorted = sorted,
+                            byDate = byDate,
+                            minBucketSize = minBucketSize,
+                            excludeAlcoholConfounders = excludeAlcoholConfounders,
+                            alcoholTrackingStartDate = resolvedAlcoholStart,
+                        ),
+                    )
+                }
+                if (resolvedAlcoholStart != null) {
+                    add(analyzeAlcohol48hTail(sorted, byDate, minBucketSize, resolvedAlcoholStart))
+                }
             },
         )
     }
@@ -867,6 +893,160 @@ object ImpactsCalculator {
             baselineLabel = "< 100 g",
             buckets = buckets,
             pairedDaysCount = low.size + high.size,
+        )
+    }
+
+    /**
+     * Multi-day cumulative sleep deficit:
+     * compares morning D after meeting sleep target vs. 1 short night vs. 2+ consecutive short nights.
+     */
+    private fun analyzeConsecutiveShortSleep(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        excludeAlcoholConfounders: Boolean,
+        sleepTargetMinutes: Int,
+        alcoholTrackingStartDate: LocalDate?,
+    ): ImpactAnalysisGroup {
+        val met = mutableListOf<DailyMetricSnapshot>()
+        val singleShort = mutableListOf<DailyMetricSnapshot>()
+        val backToBackShort = mutableListOf<DailyMetricSnapshot>()
+
+        for (day in sorted) {
+            val mins = day.sleepMinutes?.takeIf { it > 0 } ?: continue
+            if (!day.hasNextMorningOutcome()) continue
+            val prevDay = byDate[day.date.minusDays(1)]
+            val prevPrevDay = byDate[day.date.minusDays(2)]
+            if (excludeAlcoholConfounders && prevDay.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
+
+            if (mins >= sleepTargetMinutes) {
+                met.add(day)
+            } else {
+                val prevMins = prevDay?.sleepMinutes?.takeIf { it > 0 } ?: continue
+                if (prevMins < sleepTargetMinutes) {
+                    if (excludeAlcoholConfounders && prevPrevDay.isExcludedBySoberFilter(alcoholTrackingStartDate)) {
+                        continue
+                    }
+                    backToBackShort.add(day)
+                } else {
+                    singleShort.add(day)
+                }
+            }
+        }
+
+        val targetLabel = UnitConverter.formatDurationMinutes(sleepTargetMinutes)
+        val buckets = buildGroupBuckets(
+            baselineId = "cons_sleep_met",
+            baselineLabel = "Met target (≥ $targetLabel)",
+            baselineOutcomes = met,
+            comparisons = listOf(
+                Triple("cons_sleep_1", "1 short night", singleShort),
+                Triple("cons_sleep_2_plus", "2+ short nights", backToBackShort),
+            ),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.CONSECUTIVE_SHORT_SLEEP,
+            baselineLabel = "Met target (≥ $targetLabel)",
+            buckets = buckets,
+            pairedDaysCount = met.size + singleShort.size + backToBackShort.size,
+        )
+    }
+
+    /**
+     * Multi-day cumulative strain load:
+     * compares Day D+1 outcome after normal strain vs. 1 high-strain day vs. 2+ back-to-back high-strain days.
+     */
+    private fun analyzeConsecutiveHighStrain(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        excludeAlcoholConfounders: Boolean,
+        alcoholTrackingStartDate: LocalDate?,
+    ): ImpactAnalysisGroup {
+        val normal = mutableListOf<DailyMetricSnapshot>()
+        val singleHigh = mutableListOf<DailyMetricSnapshot>()
+        val backToBackHigh = mutableListOf<DailyMetricSnapshot>()
+
+        for (day in sorted) {
+            val strain = day.strainScore ?: continue
+            if (excludeAlcoholConfounders && day.isExcludedBySoberFilter(alcoholTrackingStartDate)) continue
+            val nextDay = byDate[day.date.plusDays(1)] ?: continue
+            if (!nextDay.hasNextMorningOutcome()) continue
+
+            if (strain < HIGH_STRAIN_THRESHOLD) {
+                normal.add(nextDay)
+            } else {
+                val prevDay = byDate[day.date.minusDays(1)]
+                val prevStrain = prevDay?.strainScore ?: continue
+                if (prevStrain >= HIGH_STRAIN_THRESHOLD) {
+                    if (excludeAlcoholConfounders && prevDay.isExcludedBySoberFilter(alcoholTrackingStartDate)) {
+                        continue
+                    }
+                    backToBackHigh.add(nextDay)
+                } else {
+                    singleHigh.add(nextDay)
+                }
+            }
+        }
+
+        val buckets = buildGroupBuckets(
+            baselineId = "cons_strain_normal",
+            baselineLabel = "Normal (< 65)",
+            baselineOutcomes = normal,
+            comparisons = listOf(
+                Triple("cons_strain_1", "1 high day (≥ 65)", singleHigh),
+                Triple("cons_strain_2_plus", "2+ high days", backToBackHigh),
+            ),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.CONSECUTIVE_HIGH_STRAIN,
+            baselineLabel = "Normal (< 65)",
+            buckets = buckets,
+            pairedDaysCount = normal.size + singleHigh.size + backToBackHigh.size,
+        )
+    }
+
+    /**
+     * 48-hour residual effect of alcohol: Day D drinks vs. Day D+2 outcome,
+     * strictly requiring Day D+1 to be tracked sober (0.0 drinks) to isolate the 48h tail.
+     * Always computed on all days (never filtered by Sober Days Only).
+     */
+    private fun analyzeAlcohol48hTail(
+        sorted: List<DailyMetricSnapshot>,
+        byDate: Map<LocalDate, DailyMetricSnapshot>,
+        minBucketSize: Int,
+        alcoholTrackingStartDate: LocalDate,
+    ): ImpactAnalysisGroup {
+        val zero = mutableListOf<DailyMetricSnapshot>()
+        val anyDrinks = mutableListOf<DailyMetricSnapshot>()
+
+        for (day in sorted) {
+            val drinksD = AlcoholTrackingPolicy.effectiveAlcoholDrinks(day, alcoholTrackingStartDate) ?: continue
+            val dayD1 = byDate[day.date.plusDays(1)] ?: continue
+            val drinksD1 = AlcoholTrackingPolicy.effectiveAlcoholDrinks(dayD1, alcoholTrackingStartDate) ?: continue
+            if (drinksD1 > 0.0) continue
+            val dayD2 = byDate[day.date.plusDays(2)] ?: continue
+            if (!dayD2.hasNextMorningOutcome()) continue
+
+            if (drinksD > 0.0) anyDrinks.add(dayD2) else zero.add(dayD2)
+        }
+
+        val buckets = buildGroupBuckets(
+            baselineId = "alc48_zero",
+            baselineLabel = "0 drinks on D",
+            baselineOutcomes = zero,
+            comparisons = listOf(
+                Triple("alc48_any", "Any drinks on D", anyDrinks),
+            ),
+            minBucketSize = minBucketSize,
+        )
+        return ImpactAnalysisGroup(
+            category = ImpactCategory.ALCOHOL_48H_TAIL,
+            baselineLabel = "0 drinks on D",
+            buckets = buckets,
+            pairedDaysCount = zero.size + anyDrinks.size,
         )
     }
 

@@ -13,13 +13,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExternalMoodEntity::class,
         ExternalHabitMetaEntity::class,
         ExternalHabitDailyEntity::class,
+        MorningBriefInsightEntity::class,
+        AiInsightCacheEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class BaselineDatabase : RoomDatabase() {
     abstract fun dailyMetricDao(): DailyMetricDao
     abstract fun externalBridgeDao(): ExternalBridgeDao
+    abstract fun morningBriefInsightDao(): MorningBriefInsightDao
+    abstract fun aiInsightCacheDao(): AiInsightCacheDao
 
     companion object {
         const val DATABASE_NAME = "baseline.db"
@@ -30,7 +34,7 @@ abstract class BaselineDatabase : RoomDatabase() {
                 BaselineDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
         }
     }
@@ -105,5 +109,32 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `longestSedentaryMinutes` INTEGER")
         db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `hourlyStepsCsv` TEXT")
         db.execSQL("ALTER TABLE `daily_metrics` ADD COLUMN `hourlyWorkoutMask` INTEGER")
+    }
+}
+
+/**
+ * v4 -> v5: adds cached AI-generated Morning Brief insight and generic AI insight cache tables.
+ */
+val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `morning_brief_insights` (" +
+                "`dateIso` TEXT NOT NULL, " +
+                "`headline` TEXT NOT NULL, " +
+                "`notableTrend` TEXT NOT NULL, " +
+                "`actionableTip` TEXT NOT NULL, " +
+                "`model` TEXT NOT NULL, " +
+                "`generatedAtEpochMs` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`dateIso`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `ai_insight_cache` (" +
+                "`cacheKey` TEXT NOT NULL, " +
+                "`kind` TEXT NOT NULL, " +
+                "`payloadJson` TEXT NOT NULL, " +
+                "`model` TEXT NOT NULL, " +
+                "`generatedAtEpochMs` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`cacheKey`))",
+        )
     }
 }

@@ -6,6 +6,7 @@ import com.baseline.app.domain.model.HealthMonitorItem
 import com.baseline.app.domain.model.HealthMonitorKind
 import com.baseline.app.domain.model.StrainTargetBand
 import com.baseline.app.domain.model.StrainTargetZone
+import com.baseline.app.domain.model.WeeklyRecapInsight
 import com.baseline.app.domain.model.WeightTrendSummary
 import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.notifications.HealthAlertPolicy
@@ -65,5 +66,35 @@ class NotificationSuitePolicyTest {
         val key = HealthAlertPolicy.buildDedupeKey(today.dateIso, reasons)
         assertTrue(HealthAlertPolicy.shouldSendAlert(true, true, key, null, reasons))
         assertFalse(HealthAlertPolicy.shouldSendAlert(true, true, key, key, reasons))
+    }
+
+    @Test
+    fun weeklyRecapEnrichesBodyWithAiInsightAndFallsBackWhenNull() {
+        val sunday = LocalDate.of(2026, 12, 27)
+        val days = (0..6).map { offset ->
+            DailyMetricSnapshot(
+                dateIso = sunday.minusDays(offset.toLong()).toString(),
+                recoveryScore = 78.0,
+                sleepMinutes = 460,
+            )
+        }
+        val (_, plainBody) = WeeklyRecapPolicy.buildRecapContent(days, sunday)
+        assertTrue(plainBody.contains("Avg Recovery 78%"))
+        assertFalse(plainBody.contains("Focus:"))
+
+        val ai = WeeklyRecapInsight(
+            weekKey = "2026-W52",
+            headline = "Solid recovery week",
+            summary = "You averaged 78% recovery with consistent sleep.",
+            nextWeekFocus = "Hold bedtime steady on Friday and Saturday.",
+            model = "gemini-3.5-flash-lite",
+            generatedAtEpochMs = 1L,
+        )
+        val (title, enrichedBody) = WeeklyRecapPolicy.buildRecapContent(days, sunday, aiInsight = ai)
+        assertEquals("Weekly Recap · Baseline", title)
+        assertTrue(enrichedBody.contains("Solid recovery week"))
+        assertTrue(enrichedBody.contains("You averaged 78% recovery with consistent sleep."))
+        assertTrue(enrichedBody.contains("Focus: Hold bedtime steady on Friday and Saturday."))
+        assertTrue(enrichedBody.contains("Avg Recovery 78%"))
     }
 }

@@ -1,6 +1,7 @@
 package com.baseline.app.domain
 
 import com.baseline.app.domain.model.DailyMetricSnapshot
+import com.baseline.app.domain.model.MorningBriefInsight
 import com.baseline.app.notifications.MorningBriefPolicy
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -165,5 +166,29 @@ class MorningBriefPolicyTest {
         assertTrue(body.contains("7h 25m"))
         assertTrue(body.contains("64 ms"))
         assertTrue(body.contains("54 bpm"))
+    }
+
+    @Test
+    fun buildBriefContent_enrichesBodyWithAiInsightWhenPresent() {
+        val insight = MorningBriefInsight(
+            dateIso = "2026-10-10",
+            headline = "Recovery climbed to 76%",
+            notableTrend = "Your HRV beat your 14d average after a steady sleep week.",
+            actionableTip = "Aim for a moderate-to-high aerobic session today.",
+            model = "gemini-3.5-flash-lite",
+            generatedAtEpochMs = 1_700_000_000_000L,
+        )
+        val (title, body) = MorningBriefPolicy.buildBriefContent(
+            today = sleepLanded,
+            sleepDebt = null,
+            weightSummary = null,
+            aiInsight = insight,
+        )
+        assertTrue(title.contains("76%"))
+        assertTrue(body.contains("Recovery climbed to 76%"))
+        assertTrue(body.contains("Your HRV beat your 14d average after a steady sleep week."))
+        assertTrue(body.contains("Tip: Aim for a moderate-to-high aerobic session today."))
+        assertTrue(body.contains("7h 25m"))
+        assertTrue(body.contains("64 ms"))
     }
 }

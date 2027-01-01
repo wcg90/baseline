@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Link
@@ -30,6 +32,8 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,8 +47,10 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -64,6 +70,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
@@ -489,9 +498,19 @@ fun SettingsScreen(
                         }
                         OutlinedButton(
                             onClick = { viewModel.sendTestBrief(context) },
+                            enabled = !state.isSendingTestBrief,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Send Test Brief")
+                            if (state.isSendingTestBrief) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sending Preview…")
+                            } else {
+                                Text("Send Test Brief")
+                            }
                         }
                     }
 
@@ -540,6 +559,17 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        // Optional AI Morning Brief (Gemini REST API)
+        item {
+            GeminiApiKeySettingsCard(
+                hasKey = state.hasGeminiApiKey,
+                message = state.geminiKeyMessage,
+                error = state.geminiKeyError,
+                onSave = viewModel::saveGeminiApiKey,
+                onClear = viewModel::clearGeminiApiKey,
+            )
         }
 
         // Per-Metric Source Priority
@@ -1268,6 +1298,147 @@ private fun StepperRow(
                     contentDescription = "Increase $label",
                     modifier = Modifier.size(18.dp),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeminiApiKeySettingsCard(
+    hasKey: Boolean,
+    message: String?,
+    error: String?,
+    onSave: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    var keyDraft by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text("AI Morning Brief (Optional)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (hasKey) {
+                                "Configured · Encrypted on device"
+                            } else {
+                                "Not configured · Offline deterministic brief only"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (hasKey) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+                if (hasKey) {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = "Gemini API key configured",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            Text(
+                text = "Sends a compact 7–14d summary once daily to Gemini (store=false, zero retention). Your key is encrypted with Android Keystore, excluded from backups, and manual CSV export remains unchanged.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OutlinedTextField(
+                value = keyDraft,
+                onValueChange = { keyDraft = it },
+                label = { Text("Gemini API Key") },
+                placeholder = { Text(if (hasKey) "Enter new key to replace" else "AIza...") },
+                singleLine = true,
+                visualTransformation = if (showKey) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { showKey = !showKey }) {
+                        Icon(
+                            imageVector = if (showKey) {
+                                Icons.Outlined.VisibilityOff
+                            } else {
+                                Icons.Outlined.Visibility
+                            },
+                            contentDescription = if (showKey) "Hide API key" else "Show API key",
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            error?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } ?: message?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        onSave(keyDraft)
+                        if (keyDraft.isNotBlank()) {
+                            keyDraft = ""
+                            showKey = false
+                        }
+                    },
+                    enabled = keyDraft.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Save")
+                }
+                OutlinedButton(
+                    onClick = {
+                        keyDraft = ""
+                        showKey = false
+                        onClear()
+                    },
+                    enabled = hasKey || keyDraft.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Clear")
+                }
             }
         }
     }

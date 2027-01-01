@@ -4,6 +4,7 @@ import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.HealthFlagLevel
 import com.baseline.app.domain.model.HealthMonitorItem
+import com.baseline.app.domain.model.MorningBriefInsight
 import com.baseline.app.domain.model.SleepDebtSummary
 import com.baseline.app.domain.model.StrainTargetBand
 import com.baseline.app.domain.model.WeightTrendSummary
@@ -39,6 +40,7 @@ object MorningBriefPolicy {
         weightUnit: WeightUnit = WeightUnit.LBS,
         strainTarget: StrainTargetBand? = null,
         healthAlerts: List<HealthMonitorItem> = emptyList(),
+        aiInsight: MorningBriefInsight? = null,
     ): Pair<String, String> {
         val recoveryText = today.recoveryScore?.roundToInt()?.let { "Recovery $it%" }
             ?: "Morning Brief"
@@ -75,7 +77,16 @@ object MorningBriefPolicy {
                 add("⚠ Alert: ${alertLabels.joinToString(", ")}")
             }
         }
-        val body = parts.joinToString(" · ").ifEmpty { "Your overnight metrics are ready." }
-        return title to body
+        val metricsBody = parts.joinToString(" · ").ifEmpty { "Your overnight metrics are ready." }
+        if (aiInsight == null) {
+            return title to metricsBody
+        }
+        val enrichedBody = buildString {
+            appendLine(aiInsight.headline.trim())
+            appendLine(aiInsight.notableTrend.trim())
+            appendLine("Tip: ${aiInsight.actionableTip.trim()}")
+            append(metricsBody)
+        }
+        return title to enrichedBody
     }
 }

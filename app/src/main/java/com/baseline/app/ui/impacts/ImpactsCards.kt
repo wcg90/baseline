@@ -30,11 +30,14 @@ import androidx.compose.material.icons.outlined.LocalBar
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.NoDrinks
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -76,6 +79,7 @@ import com.baseline.app.domain.model.HabitsImpactAnalysis
 import com.baseline.app.domain.model.ImpactAnalysisGroup
 import com.baseline.app.domain.model.ImpactBucket
 import com.baseline.app.domain.model.ImpactCategory
+import com.baseline.app.domain.model.ImpactsPlaybookInsight
 import com.baseline.app.domain.model.ImpactsWindow
 import com.baseline.app.domain.model.SameDayMoodBucket
 import com.baseline.app.domain.model.SameDayRecoveryMoodAnalysis
@@ -334,6 +338,176 @@ private fun categoryIcon(category: ImpactCategory) = when (category) {
     ImpactCategory.CAFFEINE -> Icons.Outlined.Coffee
     ImpactCategory.PROTEIN -> Icons.Outlined.Restaurant
     ImpactCategory.MOOD_NEXT_DAY -> Icons.Outlined.Mood
+    ImpactCategory.CONSECUTIVE_SHORT_SLEEP -> Icons.Outlined.Bedtime
+    ImpactCategory.CONSECUTIVE_HIGH_STRAIN -> Icons.Outlined.LocalFireDepartment
+    ImpactCategory.ALCOHOL_48H_TAIL -> Icons.Outlined.LocalBar
+}
+
+@Composable
+internal fun ImpactsPlaybookCard(
+    windowLabel: String,
+    playbook: ImpactsPlaybookInsight?,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onGenerate: (forceRefresh: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ElevatedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Personal Playbook",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                if (playbook != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        ) {
+                            Text(
+                                text = "Gemini",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onGenerate(true) },
+                            enabled = !isLoading,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Refresh playbook",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (playbook == null) {
+                Text(
+                    text = "Distill your $windowLabel statistical impacts into biggest boosters, recovery drags, and one experiment for this week.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilledTonalButton(
+                    onClick = { onGenerate(false) },
+                    enabled = !isLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Summarizing Impacts…")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Summarize Impacts")
+                    }
+                }
+            } else {
+                Text(
+                    text = playbook.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (playbook.biggestBoosters.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "BIGGEST BOOSTERS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RecoveryOptimal,
+                        )
+                        playbook.biggestBoosters.forEach { bullet ->
+                            Text(
+                                text = "• $bullet",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                if (playbook.topRecoveryDrags.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "TOP RECOVERY DRAGS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RecoveryLow,
+                        )
+                        playbook.topRecoveryDrags.forEach { bullet ->
+                            Text(
+                                text = "• $bullet",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "This Week's Experiment",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = playbook.weeklyExperiment,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            errorMessage?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
 }
 
 @Composable

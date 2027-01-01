@@ -3,6 +3,7 @@ package com.baseline.app.ui.trends
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,12 +24,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
@@ -63,6 +69,7 @@ import com.baseline.app.domain.model.AhaBloodPressureZone
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.MoodDaySnapshot
 import com.baseline.app.domain.model.TrendSection
+import com.baseline.app.domain.model.TrendsPeriodInsight
 import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.BpTwoWindowSummary
 import com.baseline.app.domain.scoring.BpWindowSummary
@@ -100,7 +107,8 @@ fun TrendsScreen(
     val listState = rememberLazyListState()
     val orderedSections = remember(state.days) { orderTrendSections(state.days) }
 
-    LaunchedEffect(requestedSection, state.days.isNotEmpty(), orderedSections) {
+    val showPeriodSummaryCard = state.hasGeminiApiKey && state.days.isNotEmpty()
+    LaunchedEffect(requestedSection, state.days.isNotEmpty(), orderedSections, showPeriodSummaryCard) {
         val target = requestedSection ?: return@LaunchedEffect
         if (state.days.isNotEmpty()) {
             val idx = orderedSections.indexOf(target)
@@ -108,7 +116,8 @@ fun TrendsScreen(
                 viewModel.toggleCompareExpanded()
             }
             if (idx >= 0) {
-                listState.animateScrollToItem(idx + 1)
+                val headerCount = 1 + if (showPeriodSummaryCard) 1 else 0
+                listState.animateScrollToItem(idx + headerCount)
             }
         }
         onConsumedRequestedSection()
@@ -134,6 +143,19 @@ fun TrendsScreen(
                         Text(range.label, maxLines = 1)
                     }
                 }
+            }
+        }
+
+        if (showPeriodSummaryCard) {
+            item(key = "period_summary") {
+                TrendsPeriodSummaryCard(
+                    rangeLabel = state.range.label,
+                    summary = state.periodSummary,
+                    isLoading = state.isGeneratingSummary,
+                    errorMessage = state.summaryError,
+                    onGenerate = { force -> viewModel.generatePeriodSummary(forceRefresh = force) },
+                    modifier = Modifier.animateItem(),
+                )
             }
         }
 
@@ -245,6 +267,7 @@ fun TrendsScreen(
                         expanded = state.compareExpanded,
                         primary = state.comparePrimary,
                         overlay = state.compareOverlay,
+                        lagMode = state.compareLagMode,
                         compareCorrelation = state.compareCorrelation,
                         comparePairedCount = state.comparePairedCount,
                         rankedPrimaryCandidates = state.rankedPrimaryCandidates,
@@ -252,7 +275,19 @@ fun TrendsScreen(
                         onToggleExpanded = viewModel::toggleCompareExpanded,
                         onSelectPrimary = viewModel::setComparePrimary,
                         onSelectOverlay = viewModel::setCompareOverlay,
+                        onSelectLagMode = viewModel::setCompareLagMode,
                         modifier = itemMod,
+                    )
+                }
+            }
+
+            state.dayOfWeekSummary?.let { dowSummary ->
+                item(key = "day_of_week_rhythm") {
+                    DayOfWeekRhythmCard(
+                        summary = dowSummary,
+                        availableMetrics = state.availableDayOfWeekMetrics,
+                        onSelectMetric = viewModel::setDayOfWeekMetric,
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -1075,6 +1110,7 @@ private fun CompareAnyTwoChartCard(
     expanded: Boolean,
     primary: CompareMetric,
     overlay: CompareMetric,
+    lagMode: CompareLagMode,
     compareCorrelation: PearsonCorrelationResult?,
     comparePairedCount: Int,
     rankedPrimaryCandidates: List<CompareCandidate>,
@@ -1082,12 +1118,14 @@ private fun CompareAnyTwoChartCard(
     onToggleExpanded: () -> Unit,
     onSelectPrimary: (CompareMetric) -> Unit,
     onSelectOverlay: (CompareMetric) -> Unit,
+    onSelectLagMode: (CompareLagMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
     var pickingPrimary by remember { mutableStateOf<Boolean?>(null) }
-    var selectedIdx by remember(days.size, primary, overlay) { mutableStateOf<Int?>(null) }
+    var selectedIdx by remember(days.size, primary, overlay, lagMode) { mutableStateOf<Int?>(null) }
+    val lagSuffix = if (lagMode == CompareLagMode.NEXT_DAY) " (+1d)" else ""
 
     ElevatedCard(
         modifier = modifier.fillMaxWidth(),
@@ -1107,16 +1145,17 @@ private fun CompareAnyTwoChartCard(
                         text = when {
                             compareCorrelation != null -> String.format(
                                 Locale.US,
-                                "%s vs. %s · r = %+.2f · %s (p=%.2f, n=%d)",
+                                "%s vs. %s%s · r = %+.2f · %s (p=%.2f, n=%d)",
                                 primary.label,
                                 overlay.label,
+                                lagSuffix,
                                 compareCorrelation.r,
                                 compareCorrelation.confidence.label,
                                 compareCorrelation.pValue,
                                 compareCorrelation.n,
                             )
                             primary != overlay && comparePairedCount > 0 ->
-                                "${primary.label} vs. ${overlay.label} · Low n (n=$comparePairedCount)"
+                                "${primary.label} vs. ${overlay.label}$lagSuffix · Low n (n=$comparePairedCount)"
                             else -> "Dual-axis overlay with Pearson correlation"
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -1135,7 +1174,9 @@ private fun CompareAnyTwoChartCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1147,8 +1188,20 @@ private fun CompareAnyTwoChartCard(
                         FilterChip(
                             selected = false,
                             onClick = { pickingPrimary = false },
-                            label = { Text("B: ${overlay.label}", maxLines = 1) },
+                            label = { Text("B: ${overlay.label}$lagSuffix", maxLines = 1) },
                         )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CompareLagMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = lagMode == mode,
+                                onClick = { onSelectLagMode(mode) },
+                                label = { Text(mode.label, maxLines = 1) },
+                            )
+                        }
                     }
                     if (compareCorrelation != null) {
                         val badgeColor = correlationConfidenceColor(compareCorrelation.confidence)
@@ -1189,8 +1242,13 @@ private fun CompareAnyTwoChartCard(
                     val valsA = days.map {
                         primary.extract(it, weightUnit, moodsByDate, habitsPctByDate, effectiveAlcoholStartDate)
                     }
-                    val valsB = days.map {
+                    val rawValsB = days.map {
                         overlay.extract(it, weightUnit, moodsByDate, habitsPctByDate, effectiveAlcoholStartDate)
+                    }
+                    val valsB = if (lagMode.lagDays > 0) {
+                        List(days.size) { i -> rawValsB.getOrNull(i + lagMode.lagDays) }
+                    } else {
+                        rawValsB
                     }
                     val nonNullA = valsA.filterNotNull()
                     val nonNullB = valsB.filterNotNull()
@@ -1212,7 +1270,12 @@ private fun CompareAnyTwoChartCard(
                             readoutText = { idx ->
                                 val textA = valsA[idx]?.let { primary.formatValue(it, weightUnit) } ?: "No data"
                                 val textB = valsB[idx]?.let { overlay.formatValue(it, weightUnit) } ?: "No data"
-                                "${days[idx].date.format(axisDateFmt)} · ${primary.label}: $textA · ${overlay.label}: $textB"
+                                if (lagMode == CompareLagMode.NEXT_DAY) {
+                                    val nextDate = days.getOrNull(idx + 1)?.date?.format(axisDateFmt) ?: "—"
+                                    "${days[idx].date.format(axisDateFmt)} ${primary.label}: $textA → $nextDate ${overlay.label}: $textB"
+                                } else {
+                                    "${days[idx].date.format(axisDateFmt)} · ${primary.label}: $textA · ${overlay.label}: $textB"
+                                }
                             },
                         ) { bounds, measurer, activeIdx ->
                             if (nonNullA.isNotEmpty()) {
@@ -1261,9 +1324,9 @@ private fun CompareAnyTwoChartCard(
                                 primary.label
                             }
                             val labelB = if (nonNullB.size < days.size) {
-                                "${overlay.label} (${nonNullB.size}/${days.size}d)"
+                                "${overlay.label}$lagSuffix (${nonNullB.size}/${days.size}d)"
                             } else {
-                                overlay.label
+                                "${overlay.label}$lagSuffix"
                             }
                             LegendDot(labelA, StrainBlue)
                             LegendDot(labelB, BodyFatAmber)
@@ -1284,7 +1347,15 @@ private fun CompareAnyTwoChartCard(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(if (isPrimary) "Select Metric A" else "Select Metric B")
                     Text(
-                        text = "Ranked by correlation with ${otherMetric.label}",
+                        text = if (lagMode == CompareLagMode.NEXT_DAY) {
+                            if (isPrimary) {
+                                "Ranked by correlation with next-day ${otherMetric.label}"
+                            } else {
+                                "Ranked as next-day (+1d) outcome of ${otherMetric.label}"
+                            }
+                        } else {
+                            "Ranked by correlation with ${otherMetric.label}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1482,5 +1553,257 @@ private fun LegendDot(label: String, color: Color) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun TrendsPeriodSummaryCard(
+    rangeLabel: String,
+    summary: TrendsPeriodInsight?,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onGenerate: (forceRefresh: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ElevatedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "$rangeLabel Period Summary",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                if (summary != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        ) {
+                            Text(
+                                text = "Gemini",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onGenerate(true) },
+                            enabled = !isLoading,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Refresh summary",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (summary == null) {
+                Text(
+                    text = "Compare the first and second half of your $rangeLabel window for recovery, sleep, weight, BP, and weekday shifts.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilledTonalButton(
+                    onClick = { onGenerate(false) },
+                    enabled = !isLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Analyzing $rangeLabel…")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Explain $rangeLabel Period")
+                    }
+                }
+            } else {
+                Text(
+                    text = summary.headline,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = summary.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Key Shift",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = summary.keyShift,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            errorMessage?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayOfWeekRhythmCard(
+    summary: DayOfWeekRhythmSummary,
+    availableMetrics: List<DayOfWeekMetric>,
+    onSelectMetric: (DayOfWeekMetric) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val metricColor = when (summary.metric) {
+        DayOfWeekMetric.RECOVERY -> RecoveryOptimal
+        DayOfWeekMetric.SLEEP -> SleepIndigo
+        DayOfWeekMetric.STRAIN -> StrainBlue
+        DayOfWeekMetric.ALCOHOL -> BodyFatAmber
+        DayOfWeekMetric.MOOD -> MaterialTheme.colorScheme.primary
+    }
+    val maxVal = summary.points.mapNotNull { it.average }.maxOrNull()?.takeIf { it > 0.0 } ?: 1.0
+    val isLowerBetter = summary.metric == DayOfWeekMetric.ALCOHOL
+
+    ElevatedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Day-of-Week Rhythm", style = MaterialTheme.typography.titleMedium)
+
+            if (availableMetrics.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    availableMetrics.forEach { metric ->
+                        FilterChip(
+                            selected = metric == summary.metric,
+                            onClick = { onSelectMetric(metric) },
+                            label = { Text(metric.label, maxLines = 1) },
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(126.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                summary.points.forEach { point ->
+                    val avg = point.average
+                    val isPeak = avg != null && summary.highestDay?.dayOfWeek == point.dayOfWeek
+                    val isLow = avg != null && summary.lowestDay?.dayOfWeek == point.dayOfWeek &&
+                        summary.highestDay?.dayOfWeek != point.dayOfWeek
+                    val barColor = when {
+                        avg == null -> MaterialTheme.colorScheme.surfaceVariant
+                        isPeak && isLowerBetter -> RecoveryLow
+                        isLow && isLowerBetter -> RecoveryOptimal
+                        isPeak -> metricColor
+                        isLow -> RecoveryModerate
+                        else -> metricColor.copy(alpha = 0.52f)
+                    }
+                    val fraction = if (avg != null) (avg / maxVal).toFloat().coerceIn(0.08f, 1f) else 0.04f
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = avg?.let { DayOfWeekRhythmHelper.formatValue(summary.metric, it) } ?: "—",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height((76.dp * fraction).coerceAtLeast(4.dp))
+                                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                .background(barColor),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = point.shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isPeak || isLow) FontWeight.Bold else FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            val hi = summary.highestDay
+            val lo = summary.lowestDay
+            val overall = summary.overallAverage
+            if (hi?.average != null && lo?.average != null && overall != null) {
+                val hiLabel = if (isLowerBetter) "Heaviest" else "Peak"
+                val loLabel = if (isLowerBetter) "Lightest" else "Lowest"
+                Text(
+                    text = "$hiLabel: ${hi.shortLabel} (${DayOfWeekRhythmHelper.formatValue(summary.metric, hi.average)}) · " +
+                        "$loLabel: ${lo.shortLabel} (${DayOfWeekRhythmHelper.formatValue(summary.metric, lo.average)}) · " +
+                        "Avg: ${DayOfWeekRhythmHelper.formatValue(summary.metric, overall)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 package com.baseline.app.notifications
 
 import android.content.Context
+import com.baseline.app.data.ai.AiInsightsRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.LogicalClock
@@ -16,6 +17,7 @@ object NotificationSuiteEvaluator {
         context: Context,
         repository: BaselineRepository,
         preferencesRepository: BaselinePreferencesRepository,
+        aiInsightsRepository: AiInsightsRepository? = null,
     ) {
         val prefs = preferencesRepository.preferencesFlow.first()
         val hasPerm = MorningBriefNotificationHelper.hasPermission(context)
@@ -53,14 +55,25 @@ object NotificationSuiteEvaluator {
                 lastWeeklyRecapWeekIso = prefs.lastWeeklyRecapWeekIso,
             ) && allDays.isNotEmpty()
         ) {
+            val weekKey = WeeklyRecapPolicy.isoWeekKey(logicalToday)
+            val aiRecap = runCatching {
+                aiInsightsRepository?.getOrGenerateWeeklyRecap(
+                    weekKey = weekKey,
+                    referenceDate = logicalToday,
+                    allDays = allDays,
+                    prefs = prefs,
+                    zoneId = zoneId,
+                )
+            }.getOrNull()
             val (title, body) = WeeklyRecapPolicy.buildRecapContent(
                 daysSortedAsc = allDays,
                 referenceDate = logicalToday,
                 sleepTargetMinutes = prefs.sleepTargetMinutes,
                 weightUnit = prefs.weightUnit,
+                aiInsight = aiRecap,
             )
             if (MorningBriefNotificationHelper.showWeeklyRecap(context, title, body)) {
-                preferencesRepository.markWeeklyRecapSent(WeeklyRecapPolicy.isoWeekKey(logicalToday))
+                preferencesRepository.markWeeklyRecapSent(weekKey)
             }
         }
     }

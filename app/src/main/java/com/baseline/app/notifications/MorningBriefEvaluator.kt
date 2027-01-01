@@ -1,6 +1,7 @@
 package com.baseline.app.notifications
 
 import android.content.Context
+import com.baseline.app.data.ai.MorningBriefAiRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.LogicalClock
@@ -18,6 +19,7 @@ object MorningBriefEvaluator {
         context: Context,
         repository: BaselineRepository,
         preferencesRepository: BaselinePreferencesRepository,
+        aiRepository: MorningBriefAiRepository? = null,
     ): Boolean {
         val prefs = preferencesRepository.preferencesFlow.first()
         val zoneId = ZoneId.systemDefault()
@@ -51,6 +53,14 @@ object MorningBriefEvaluator {
             zoneId = zoneId,
         )
         val weightSummary = WeightEwmaCalculator.summarize(allDays, logicalToday)
+        val aiInsight = runCatching {
+            aiRepository?.getOrGenerateInsight(
+                dateIso = logicalTodayIso,
+                allDays = allDays,
+                prefs = prefs,
+                zoneId = zoneId,
+            )
+        }.getOrNull()
         val (title, body) = MorningBriefPolicy.buildBriefContent(
             today = todayMetric,
             sleepDebt = sleepDebt,
@@ -58,6 +68,7 @@ object MorningBriefEvaluator {
             weightUnit = prefs.weightUnit,
             strainTarget = ScoringEngine.computeStrainTarget(todayMetric.recoveryScore),
             healthAlerts = monitor,
+            aiInsight = aiInsight,
         )
 
         val shown = MorningBriefNotificationHelper.showBrief(context, title, body)
@@ -71,6 +82,7 @@ object MorningBriefEvaluator {
         context: Context,
         repository: BaselineRepository,
         preferencesRepository: BaselinePreferencesRepository,
+        aiRepository: MorningBriefAiRepository? = null,
     ): Boolean {
         val prefs = preferencesRepository.preferencesFlow.first()
         val zoneId = ZoneId.systemDefault()
@@ -86,6 +98,14 @@ object MorningBriefEvaluator {
                 zoneId = zoneId,
             )
             val weightSummary = WeightEwmaCalculator.summarize(allDays, latest.date)
+            val aiInsight = runCatching {
+                aiRepository?.getOrGenerateInsight(
+                    dateIso = latest.dateIso,
+                    allDays = allDays,
+                    prefs = prefs,
+                    zoneId = zoneId,
+                )
+            }.getOrNull()
             MorningBriefPolicy.buildBriefContent(
                 today = latest,
                 sleepDebt = sleepDebt,
@@ -93,6 +113,7 @@ object MorningBriefEvaluator {
                 weightUnit = prefs.weightUnit,
                 strainTarget = ScoringEngine.computeStrainTarget(latest.recoveryScore),
                 healthAlerts = monitor,
+                aiInsight = aiInsight,
             )
         } else {
             "Recovery 74% · Baseline (Preview)" to

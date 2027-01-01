@@ -1,1 +1,5 @@
-- Under-the-hood Impacts screen modularization and build workflow improvements.
+- Optional AI Morning Brief & Sunday Weekly Recap via your own Gemini API key (encrypted on device, zero retention)
+- Optional on-demand AI Personal Playbook in Impacts and Period Summary in Trends
+- Trends Compare now supports Next Day (+1d) lag correlation
+- New Day-of-Week Rhythm card (Mon-Sun averages) in Trends
+- New multi-day Impacts cards: Back-to-Back Short Sleep, Back-to-Back High Strain, and Alcohol 48h Recovery Tail

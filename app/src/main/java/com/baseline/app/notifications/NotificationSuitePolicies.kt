@@ -5,6 +5,7 @@ import com.baseline.app.domain.model.AhaBloodPressureZone
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.HealthFlagLevel
 import com.baseline.app.domain.model.HealthMonitorItem
+import com.baseline.app.domain.model.WeeklyRecapInsight
 import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.ScoringEngine
 import com.baseline.app.domain.scoring.SleepDebtCalculator
@@ -45,6 +46,7 @@ object WeeklyRecapPolicy {
         referenceDate: LocalDate,
         sleepTargetMinutes: Int = SleepDebtCalculator.DEFAULT_TARGET_MINUTES,
         weightUnit: WeightUnit = WeightUnit.LBS,
+        aiInsight: WeeklyRecapInsight? = null,
     ): Pair<String, String> {
         val weekStart = referenceDate.minusDays(6)
         val week = daysSortedAsc.filter {
@@ -74,8 +76,17 @@ object WeeklyRecapPolicy {
                 add("BP ${bpSummary.avg7dSystolic.roundToInt()}/${bpSummary.avg7dDiastolic.roundToInt()}")
             }
         }
-        val body = parts.joinToString(" · ").ifEmpty { "Open Baseline to review your week." }
-        return "Weekly Recap · Baseline" to body
+        val metricsBody = parts.joinToString(" · ").ifEmpty { "Open Baseline to review your week." }
+        if (aiInsight == null) {
+            return "Weekly Recap · Baseline" to metricsBody
+        }
+        val enriched = buildString {
+            appendLine(aiInsight.headline.trim())
+            appendLine(aiInsight.summary.trim())
+            appendLine("Focus: ${aiInsight.nextWeekFocus.trim()}")
+            append(metricsBody)
+        }
+        return "Weekly Recap · Baseline" to enriched
     }
 }
 

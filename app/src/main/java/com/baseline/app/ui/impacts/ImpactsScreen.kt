@@ -62,6 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.baseline.app.data.ai.AiGenerationResult
+import com.baseline.app.data.ai.AiInsightsPromptBuilder
+import com.baseline.app.data.ai.AiInsightsRepository
+import com.baseline.app.data.ai.GeminiApiKeyStore
 import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
@@ -76,6 +80,7 @@ import com.baseline.app.domain.model.HabitsImpactAnalysis
 import com.baseline.app.domain.model.ImpactAnalysisGroup
 import com.baseline.app.domain.model.ImpactBucket
 import com.baseline.app.domain.model.ImpactCategory
+import com.baseline.app.domain.model.ImpactsPlaybookInsight
 import com.baseline.app.domain.model.ImpactsWindow
 import com.baseline.app.domain.model.SameDayMoodBucket
 import com.baseline.app.domain.model.SameDayRecoveryMoodAnalysis
@@ -87,10 +92,14 @@ import com.baseline.app.ui.theme.FlagMuted
 import com.baseline.app.ui.theme.RecoveryLow
 import com.baseline.app.ui.theme.RecoveryModerate
 import com.baseline.app.ui.theme.RecoveryOptimal
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -123,6 +132,11 @@ data class ImpactsUiState(
     val habitsAnalysis: HabitsImpactAnalysis? = null,
     val hiddenActiveHabits: List<HabitInfo> = emptyList(),
     val effectiveAlcoholStartDate: LocalDate? = null,
+    val latestDateIso: String? = null,
+    val hasGeminiApiKey: Boolean = false,
+    val playbook: ImpactsPlaybookInsight? = null,
+    val isGeneratingPlaybook: Boolean = false,
+    val playbookError: String? = null,
 )
 
 private sealed interface MoodCardItem {
@@ -173,12 +187,17 @@ private data class ImpactsControls(
     val habitOutcome: HabitOutcomeMetric = HabitOutcomeMetric.RECOVERY,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ImpactsViewModel(
     repository: BaselineRepository,
     private val externalBridgeRepository: ExternalBridgeRepository,
     preferencesRepository: BaselinePreferencesRepository,
+    geminiApiKeyStore: GeminiApiKeyStore,
+    private val aiInsightsRepository: AiInsightsRepository,
 ) : ViewModel() {
     private val controls = MutableStateFlow(ImpactsControls())
+    private val isGeneratingPlaybook = MutableStateFlow(false)
+    private val playbookError = MutableStateFlow<String?>(null)
 
     private val bridgeFlow = combine(
         preferencesRepository.preferencesFlow,
@@ -201,7 +220,7 @@ class ImpactsViewModel(
         )
     }
 
-    val uiState: StateFlow<ImpactsUiState> = combine(
+    private val coreUiFlow: StateFlow<ImpactsUiState> = combine(
         repository.allDaysFlow,
         controls,
         bridgeFlow,
@@ -312,10 +331,37 @@ class ImpactsViewModel(
             habitsAnalysis = sortedHabitsAnalysis,
             hiddenActiveHabits = hiddenHabits,
             effectiveAlcoholStartDate = effectiveAlcoholStartDate,
+            latestDateIso = days.lastOrNull()?.dateIso,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ImpactsUiState())
+
+    private val playbookFlow = coreUiFlow
+        .combine(controls) { core, _ ->
+            val latest = core.latestDateIso ?: return@combine null
+            "impacts:${core.window.name}:sober=${core.soberDaysOnly}:outcome=${core.habitOutcome.name}:$latest"
+        }
+        .distinctUntilChanged()
+        .flatMapLatest { key ->
+            if (key == null) flowOf(null) else aiInsightsRepository.observeImpactsPlaybook(key)
+        }
+
+    val uiState: StateFlow<ImpactsUiState> = combine(
+        coreUiFlow,
+        geminiApiKeyStore.hasKeyFlow,
+        playbookFlow,
+        isGeneratingPlaybook,
+        playbookError,
+    ) { core, hasKey, playbook, generating, err ->
+        core.copy(
+            hasGeminiApiKey = hasKey,
+            playbook = playbook,
+            isGeneratingPlaybook = generating,
+            playbookError = err,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ImpactsUiState())
 
     fun toggleSoberDaysOnly() {
+        playbookError.value = null
         controls.update { it.copy(soberDaysOnly = !it.soberDaysOnly) }
     }
 
@@ -324,16 +370,48 @@ class ImpactsViewModel(
     }
 
     fun setWindow(window: ImpactsWindow) {
+        playbookError.value = null
         controls.update { it.copy(window = window) }
     }
 
     fun setHabitOutcome(metric: HabitOutcomeMetric) {
+        playbookError.value = null
         controls.update { it.copy(habitOutcome = metric) }
     }
 
     fun setHabitHidden(habitId: Long, hidden: Boolean) {
         viewModelScope.launch {
             externalBridgeRepository.setHabitHidden(habitId, hidden)
+        }
+    }
+
+    fun generatePlaybook(forceRefresh: Boolean = false) {
+        if (isGeneratingPlaybook.value) return
+        val current = coreUiFlow.value
+        val latest = current.latestDateIso ?: return
+        val cacheKey = "impacts:${current.window.name}:sober=${current.soberDaysOnly}:outcome=${current.habitOutcome.name}:$latest"
+        val json = AiInsightsPromptBuilder.buildImpactsPlaybookJson(
+            windowLabel = current.window.label,
+            syncedDaysCount = current.syncedDaysCount,
+            soberDaysOnly = current.soberDaysOnly,
+            habitOutcome = current.habitOutcome,
+            topFindings = current.topFindings,
+            coreGroups = current.groups,
+            moodNextDayGroup = current.moodNextDayGroup,
+            sameDayRecoveryMood = current.sameDayRecoveryMood,
+            habitsAnalysis = current.habitsAnalysis,
+        )
+        viewModelScope.launch {
+            isGeneratingPlaybook.value = true
+            playbookError.value = null
+            try {
+                when (val result = aiInsightsRepository.generateImpactsPlaybook(cacheKey, json, forceRefresh)) {
+                    is AiGenerationResult.Success -> playbookError.value = null
+                    is AiGenerationResult.Error -> playbookError.value = result.message
+                }
+            } finally {
+                isGeneratingPlaybook.value = false
+            }
         }
     }
 }
@@ -402,9 +480,11 @@ fun ImpactsScreen(
         visibleMoodCards.isEmpty() &&
         visibleReadyHabits.isEmpty()
 
+    val showPlaybookCard = state.hasGeminiApiKey && (readyGroups.isNotEmpty() || state.topFindings.isNotEmpty())
     val orderedKeys = buildList {
         add("controls")
         if (state.topFindings.isNotEmpty()) add("top_findings")
+        if (showPlaybookCard) add("ai_playbook")
         if (showSignificantEmpty) add("significant_empty")
         visibleCoreGroups.forEach { add(it.category.name) }
         if (showCoreWarmingCard) add("core_warming_up")
@@ -519,6 +599,19 @@ fun ImpactsScreen(
                             scope.launch { listState.animateScrollToItem(targetIndex) }
                         }
                     },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+
+        if (showPlaybookCard) {
+            item(key = "ai_playbook") {
+                ImpactsPlaybookCard(
+                    windowLabel = state.window.label,
+                    playbook = state.playbook,
+                    isLoading = state.isGeneratingPlaybook,
+                    errorMessage = state.playbookError,
+                    onGenerate = { force -> viewModel.generatePlaybook(forceRefresh = force) },
                     modifier = Modifier.animateItem(),
                 )
             }

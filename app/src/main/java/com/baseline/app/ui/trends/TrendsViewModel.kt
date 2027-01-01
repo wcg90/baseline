@@ -2,6 +2,10 @@ package com.baseline.app.ui.trends
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.baseline.app.data.ai.AiGenerationResult
+import com.baseline.app.data.ai.AiInsightsPromptBuilder
+import com.baseline.app.data.ai.AiInsightsRepository
+import com.baseline.app.data.ai.GeminiApiKeyStore
 import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
@@ -11,21 +15,28 @@ import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.HabitInfo
 import com.baseline.app.domain.model.HabitLogDay
 import com.baseline.app.domain.model.MoodDaySnapshot
+import com.baseline.app.domain.model.TrendsPeriodInsight
 import com.baseline.app.domain.model.WeightUnit
 import com.baseline.app.domain.scoring.AlcoholTrackingPolicy
 import com.baseline.app.domain.scoring.BpSummaryCalculator
 import com.baseline.app.domain.scoring.BpTwoWindowSummary
 import com.baseline.app.domain.scoring.BpWindowSummary
+import com.baseline.app.domain.scoring.ImpactConfidence
 import com.baseline.app.domain.scoring.ImpactsStats
 import com.baseline.app.domain.scoring.PearsonCorrelationResult
 import com.baseline.app.domain.scoring.SleepDebtCalculator
 import com.baseline.app.ui.share.GeminiShareLauncher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -45,6 +56,11 @@ enum class StrainChartMode(val label: String) {
     STEPS("Steps"),
     CALORIES("Active kcal"),
     ACTIVE_HOURS("Active hrs"),
+}
+
+enum class CompareLagMode(val label: String, val lagDays: Int) {
+    SAME_DAY("Same Day", 0),
+    NEXT_DAY("Next Day (+1d)", 1),
 }
 
 enum class CompareMetric(val label: String, val unitSuffix: String) {
@@ -128,6 +144,8 @@ fun rankCompareCandidates(
     anchor: CompareMetric,
     availableMetrics: List<CompareMetric>,
     seriesByMetric: Map<CompareMetric, List<Double?>>,
+    lagDays: Int = 0,
+    anchorIsPrimary: Boolean = true,
 ): List<CompareCandidate> {
     val anchorSeries = seriesByMetric[anchor].orEmpty()
     return availableMetrics.map { candidate ->
@@ -138,9 +156,10 @@ fun rankCompareCandidates(
             val pairCount = minOf(anchorSeries.size, candidateSeries.size)
             val xs = ArrayList<Double>()
             val ys = ArrayList<Double>()
-            for (i in 0 until pairCount) {
-                val x = anchorSeries[i]
-                val y = candidateSeries[i]
+            val end = (pairCount - lagDays).coerceAtLeast(0)
+            for (i in 0 until end) {
+                val x = if (anchorIsPrimary) anchorSeries[i] else candidateSeries[i]
+                val y = if (anchorIsPrimary) candidateSeries[i + lagDays] else anchorSeries[i + lagDays]
                 if (x != null && y != null) {
                     xs.add(x)
                     ys.add(y)
@@ -181,12 +200,20 @@ data class TrendsUiState(
     val compareExpanded: Boolean = false,
     val comparePrimary: CompareMetric = CompareMetric.HRV,
     val compareOverlay: CompareMetric = CompareMetric.SLEEP_HOURS,
+    val compareLagMode: CompareLagMode = CompareLagMode.SAME_DAY,
     val availableCompareMetrics: List<CompareMetric> = emptyList(),
     val compareCorrelation: PearsonCorrelationResult? = null,
     val compareCorrelationR: Double? = null,
     val comparePairedCount: Int = 0,
     val rankedPrimaryCandidates: List<CompareCandidate> = emptyList(),
     val rankedOverlayCandidates: List<CompareCandidate> = emptyList(),
+    val dayOfWeekMetric: DayOfWeekMetric = DayOfWeekMetric.RECOVERY,
+    val availableDayOfWeekMetrics: List<DayOfWeekMetric> = emptyList(),
+    val dayOfWeekSummary: DayOfWeekRhythmSummary? = null,
+    val hasGeminiApiKey: Boolean = false,
+    val periodSummary: TrendsPeriodInsight? = null,
+    val isGeneratingSummary: Boolean = false,
+    val summaryError: String? = null,
 )
 
 private data class TrendsControls(
@@ -200,6 +227,8 @@ private data class TrendsControls(
     val compareExpanded: Boolean = false,
     val comparePrimary: CompareMetric = CompareMetric.HRV,
     val compareOverlay: CompareMetric = CompareMetric.SLEEP_HOURS,
+    val compareLagMode: CompareLagMode = CompareLagMode.SAME_DAY,
+    val dayOfWeekMetric: DayOfWeekMetric = DayOfWeekMetric.RECOVERY,
 )
 
 private data class TrendsExternalBundle(
@@ -211,12 +240,17 @@ private data class TrendsExternalBundle(
     val habitLogs: List<HabitLogDay>,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TrendsViewModel(
     repository: BaselineRepository,
     preferencesRepository: BaselinePreferencesRepository,
     externalBridgeRepository: ExternalBridgeRepository,
+    geminiApiKeyStore: GeminiApiKeyStore,
+    private val aiInsightsRepository: AiInsightsRepository,
 ) : ViewModel() {
     private val controls = MutableStateFlow(TrendsControls())
+    private val isGeneratingSummary = MutableStateFlow(false)
+    private val summaryError = MutableStateFlow<String?>(null)
 
     private val externalFlow = combine(
         preferencesRepository.preferencesFlow,
@@ -234,7 +268,7 @@ class TrendsViewModel(
         )
     }
 
-    val uiState: StateFlow<TrendsUiState> = combine(
+    private val coreUiFlow: StateFlow<TrendsUiState> = combine(
         repository.allDaysFlow,
         preferencesRepository.preferencesFlow,
         externalFlow,
@@ -286,13 +320,15 @@ class TrendsViewModel(
         } else {
             availableMetrics.firstOrNull { it != effectivePrimary } ?: effectivePrimary
         }
+        val lagDays = ctrl.compareLagMode.lagDays
         val pairedXs = ArrayList<Double>()
         val pairedYs = ArrayList<Double>()
         val seriesA = seriesByMetric[effectivePrimary].orEmpty()
         val seriesB = seriesByMetric[effectiveOverlay].orEmpty()
-        for (i in slice.indices) {
+        val pairEnd = (slice.size - lagDays).coerceAtLeast(0)
+        for (i in 0 until pairEnd) {
             val x = seriesA.getOrNull(i)
-            val y = seriesB.getOrNull(i)
+            val y = seriesB.getOrNull(i + lagDays)
             if (x != null && y != null) {
                 pairedXs.add(x)
                 pairedYs.add(y)
@@ -307,11 +343,32 @@ class TrendsViewModel(
             anchor = effectiveOverlay,
             availableMetrics = availableMetrics,
             seriesByMetric = seriesByMetric,
+            lagDays = lagDays,
+            anchorIsPrimary = false,
         )
         val rankedOverlayCandidates = rankCompareCandidates(
             anchor = effectivePrimary,
             availableMetrics = availableMetrics,
             seriesByMetric = seriesByMetric,
+            lagDays = lagDays,
+            anchorIsPrimary = true,
+        )
+
+        val availableDowMetrics = DayOfWeekRhythmHelper.availableMetrics(
+            days = slice,
+            moodsByDate = moodsByDate,
+            effectiveAlcoholStartDate = effectiveAlcoholStartDate,
+        )
+        val effectiveDowMetric = if (ctrl.dayOfWeekMetric in availableDowMetrics) {
+            ctrl.dayOfWeekMetric
+        } else {
+            availableDowMetrics.firstOrNull() ?: DayOfWeekMetric.RECOVERY
+        }
+        val dowSummary = DayOfWeekRhythmHelper.compute(
+            metric = effectiveDowMetric,
+            days = slice,
+            moodsByDate = moodsByDate,
+            effectiveAlcoholStartDate = effectiveAlcoholStartDate,
         )
 
         TrendsUiState(
@@ -332,12 +389,16 @@ class TrendsViewModel(
             compareExpanded = ctrl.compareExpanded,
             comparePrimary = effectivePrimary,
             compareOverlay = effectiveOverlay,
+            compareLagMode = ctrl.compareLagMode,
             availableCompareMetrics = availableMetrics,
             compareCorrelation = compareCorrelation,
             compareCorrelationR = compareCorrelation?.r,
             comparePairedCount = pairedXs.size,
             rankedPrimaryCandidates = rankedPrimaryCandidates,
             rankedOverlayCandidates = rankedOverlayCandidates,
+            dayOfWeekMetric = effectiveDowMetric,
+            availableDayOfWeekMetrics = availableDowMetrics,
+            dayOfWeekSummary = dowSummary,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -345,7 +406,39 @@ class TrendsViewModel(
         initialValue = TrendsUiState(),
     )
 
-    fun setRange(range: TrendRange) = controls.update { it.copy(range = range) }
+    private val periodSummaryFlow = coreUiFlow
+        .combine(controls) { core, ctrl ->
+            val latest = core.days.lastOrNull()?.dateIso ?: return@combine null
+            "trends:${ctrl.range.name}:$latest"
+        }
+        .distinctUntilChanged()
+        .flatMapLatest { key ->
+            if (key == null) flowOf(null) else aiInsightsRepository.observeTrendsSummary(key)
+        }
+
+    val uiState: StateFlow<TrendsUiState> = combine(
+        coreUiFlow,
+        geminiApiKeyStore.hasKeyFlow,
+        periodSummaryFlow,
+        isGeneratingSummary,
+        summaryError,
+    ) { core, hasKey, summary, generating, err ->
+        core.copy(
+            hasGeminiApiKey = hasKey,
+            periodSummary = summary,
+            isGeneratingSummary = generating,
+            summaryError = err,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = TrendsUiState(),
+    )
+
+    fun setRange(range: TrendRange) {
+        summaryError.value = null
+        controls.update { it.copy(range = range) }
+    }
     fun toggleBodyFatOverlay() = controls.update { it.copy(showBodyFat = !it.showBodyFat) }
     fun toggleBpAmPmSplit() = controls.update { it.copy(showBpSplit = !it.showBpSplit) }
     fun toggleRecoverySeries() = controls.update { it.copy(showRecovery = !it.showRecovery) }
@@ -355,4 +448,52 @@ class TrendsViewModel(
     fun toggleCompareExpanded() = controls.update { it.copy(compareExpanded = !it.compareExpanded) }
     fun setComparePrimary(metric: CompareMetric) = controls.update { it.copy(comparePrimary = metric) }
     fun setCompareOverlay(metric: CompareMetric) = controls.update { it.copy(compareOverlay = metric) }
+    fun setCompareLagMode(mode: CompareLagMode) = controls.update { it.copy(compareLagMode = mode) }
+    fun setDayOfWeekMetric(metric: DayOfWeekMetric) = controls.update { it.copy(dayOfWeekMetric = metric) }
+
+    fun generatePeriodSummary(forceRefresh: Boolean = false) {
+        if (isGeneratingSummary.value) return
+        val current = coreUiFlow.value
+        val latest = current.days.lastOrNull()?.dateIso ?: return
+        val cacheKey = "trends:${current.range.name}:$latest"
+        val dowRecovery = DayOfWeekRhythmHelper.compute(
+            DayOfWeekMetric.RECOVERY,
+            current.days,
+            current.moodsByDate,
+            current.effectiveAlcoholStartDate,
+        )
+        val dowSleep = DayOfWeekRhythmHelper.compute(
+            DayOfWeekMetric.SLEEP,
+            current.days,
+            current.moodsByDate,
+            current.effectiveAlcoholStartDate,
+        )
+        val json = AiInsightsPromptBuilder.buildTrendsSummaryJson(
+            rangeLabel = current.range.label,
+            days = current.days,
+            weightUnit = current.weightUnit,
+            bpSummary = current.bpSummary,
+            moodsByDate = current.moodsByDate,
+            habitsPctByDate = current.habitsPctByDate,
+            effectiveAlcoholStartDate = current.effectiveAlcoholStartDate,
+            dayOfWeekRecovery = dowRecovery,
+            dayOfWeekSleep = dowSleep,
+            comparePrimaryLabel = current.comparePrimary.label,
+            compareOverlayLabel = current.compareOverlay.label,
+            compareLagLabel = current.compareLagMode.label,
+            compareCorrelation = current.compareCorrelation,
+        )
+        viewModelScope.launch {
+            isGeneratingSummary.value = true
+            summaryError.value = null
+            try {
+                when (val result = aiInsightsRepository.generateTrendsSummary(cacheKey, json, forceRefresh)) {
+                    is AiGenerationResult.Success -> summaryError.value = null
+                    is AiGenerationResult.Error -> summaryError.value = result.message
+                }
+            } finally {
+                isGeneratingSummary.value = false
+            }
+        }
+    }
 }

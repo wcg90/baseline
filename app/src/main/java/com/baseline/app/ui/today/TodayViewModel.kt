@@ -2,6 +2,7 @@ package com.baseline.app.ui.today
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.baseline.app.data.ai.MorningBriefAiRepository
 import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.bridge.ExternalBridgeHealth
 import com.baseline.app.data.health.HealthConnectAvailability
@@ -14,6 +15,7 @@ import com.baseline.app.domain.LogicalClock
 import com.baseline.app.domain.model.BloodPressureSummary
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.HealthMonitorItem
+import com.baseline.app.domain.model.MorningBriefInsight
 import com.baseline.app.domain.model.SleepDebtSummary
 import com.baseline.app.domain.model.StrainTargetBand
 import com.baseline.app.domain.model.TodayDetailBundle
@@ -24,10 +26,13 @@ import com.baseline.app.domain.scoring.ScoringEngine
 import com.baseline.app.domain.scoring.SleepDebtCalculator
 import com.baseline.app.domain.scoring.TodayDetailCalculator
 import com.baseline.app.domain.scoring.WeightEwmaCalculator
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -58,12 +63,15 @@ data class TodayUiState(
     val lastSyncEpochMs: Long? = null,
     val lastError: String? = null,
     val bridgeAlerts: List<ExternalBridgeHealth> = emptyList(),
+    val morningBriefInsight: MorningBriefInsight? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TodayViewModel(
     private val repository: BaselineRepository,
     private val preferencesRepository: BaselinePreferencesRepository,
     private val healthConnectManager: HealthConnectManager,
+    private val morningBriefAiRepository: MorningBriefAiRepository,
 ) : ViewModel() {
 
     private val hcStatus = MutableStateFlow(
@@ -71,7 +79,7 @@ class TodayViewModel(
     )
     private val pickedDate = MutableStateFlow<LocalDate?>(null)
 
-    val uiState: StateFlow<TodayUiState> = combine(
+    private val coreUiFlow = combine(
         repository.allDaysFlow,
         preferencesRepository.preferencesFlow,
         repository.syncState,
@@ -165,6 +173,28 @@ class TodayViewModel(
             lastError = syncState.lastError,
             bridgeAlerts = ExternalBridgeFreshness.evaluateAlerts(prefs, System.currentTimeMillis()),
         )
+    }
+
+    private val insightForSelectedDateFlow = combine(
+        preferencesRepository.preferencesFlow,
+        pickedDate,
+    ) { prefs, chosenDate ->
+        val logicalToday = LogicalClock.logicalDate(
+            LocalDateTime.now(ZoneId.systemDefault()),
+            prefs.dayCutoffHour,
+        )
+        (chosenDate ?: logicalToday).toString()
+    }
+        .distinctUntilChanged()
+        .flatMapLatest { dateIso ->
+            morningBriefAiRepository.observeInsightForDate(dateIso)
+        }
+
+    val uiState: StateFlow<TodayUiState> = combine(
+        coreUiFlow,
+        insightForSelectedDateFlow,
+    ) { core, insight ->
+        core.copy(morningBriefInsight = insight)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),

@@ -155,4 +155,42 @@ class TrendsSeriesAndMetricsTest {
         assertNull(ranked[2].correlation)
         assertNull(ranked[3].correlation)
     }
+
+    @Test
+    fun rankCompareCandidates_supportsNextDayLagInBothDirections() {
+        // B[d+1] is perfectly negatively correlated with A[d] (e.g., Alcohol -> Next-Day HRV)
+        val alcohol = listOf(0.0, 3.0, 0.0, 4.0, 0.0, 2.0, 0.0, 3.0, 0.0)
+        val hrv = listOf(60.0, 72.0, 50.0, 74.0, 46.0, 70.0, 54.0, 73.0, 48.0)
+        val series = mapOf(
+            CompareMetric.ALCOHOL to alcohol,
+            CompareMetric.HRV to hrv,
+        )
+
+        val overlaySameDay = rankCompareCandidates(
+            anchor = CompareMetric.ALCOHOL,
+            availableMetrics = listOf(CompareMetric.ALCOHOL, CompareMetric.HRV),
+            seriesByMetric = series,
+            lagDays = 0,
+            anchorIsPrimary = true,
+        ).first { it.metric == CompareMetric.HRV }
+        assertTrue((overlaySameDay.correlation?.r ?: 0.0) > 0.5)
+
+        val overlayNextDay = rankCompareCandidates(
+            anchor = CompareMetric.ALCOHOL,
+            availableMetrics = listOf(CompareMetric.ALCOHOL, CompareMetric.HRV),
+            seriesByMetric = series,
+            lagDays = 1,
+            anchorIsPrimary = true,
+        ).first { it.metric == CompareMetric.HRV }
+        assertTrue((overlayNextDay.correlation?.r ?: 0.0) < -0.95)
+
+        val primaryNextDay = rankCompareCandidates(
+            anchor = CompareMetric.HRV,
+            availableMetrics = listOf(CompareMetric.ALCOHOL, CompareMetric.HRV),
+            seriesByMetric = series,
+            lagDays = 1,
+            anchorIsPrimary = false,
+        ).first { it.metric == CompareMetric.ALCOHOL }
+        assertTrue((primaryNextDay.correlation?.r ?: 0.0) < -0.95)
+    }
 }

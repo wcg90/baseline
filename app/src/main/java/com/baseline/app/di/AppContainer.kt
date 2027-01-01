@@ -3,6 +3,10 @@ package com.baseline.app.di
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.baseline.app.data.ai.AiInsightsRepository
+import com.baseline.app.data.ai.GeminiApiKeyStore
+import com.baseline.app.data.ai.GeminiRestClient
+import com.baseline.app.data.ai.MorningBriefAiRepository
 import com.baseline.app.data.backup.BaselineBackupRepository
 import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.health.HealthConnectManager
@@ -48,6 +52,36 @@ class AppContainer(context: Context) {
         )
     }
 
+    val geminiApiKeyStore: GeminiApiKeyStore by lazy {
+        GeminiApiKeyStore(appContext)
+    }
+
+    val geminiRestClient: GeminiRestClient by lazy {
+        GeminiRestClient()
+    }
+
+    val morningBriefAiRepository: MorningBriefAiRepository by lazy {
+        MorningBriefAiRepository(
+            context = appContext,
+            insightDao = database.morningBriefInsightDao(),
+            apiKeyStore = geminiApiKeyStore,
+            baselineRepository = baselineRepository,
+            externalBridgeRepository = externalBridgeRepository,
+            preferencesRepository = preferencesRepository,
+            restClient = geminiRestClient,
+        )
+    }
+
+    val aiInsightsRepository: AiInsightsRepository by lazy {
+        AiInsightsRepository(
+            context = appContext,
+            cacheDao = database.aiInsightCacheDao(),
+            apiKeyStore = geminiApiKeyStore,
+            externalBridgeRepository = externalBridgeRepository,
+            restClient = geminiRestClient,
+        )
+    }
+
     val baselineRepository: BaselineRepository by lazy {
         BaselineRepository(
             database = database,
@@ -63,6 +97,7 @@ class AppContainer(context: Context) {
                         context = appContext,
                         repository = baselineRepository,
                         preferencesRepository = preferencesRepository,
+                        aiRepository = morningBriefAiRepository,
                     )
                 }
                 runCatching {
@@ -70,6 +105,7 @@ class AppContainer(context: Context) {
                         context = appContext,
                         repository = baselineRepository,
                         preferencesRepository = preferencesRepository,
+                        aiInsightsRepository = aiInsightsRepository,
                     )
                 }
                 runCatching { baselineBackupRepository.writeAutoBackupIfLinked() }
@@ -87,6 +123,7 @@ class AppContainer(context: Context) {
                             repository = baselineRepository,
                             preferencesRepository = preferencesRepository,
                             healthConnectManager = healthConnectManager,
+                            morningBriefAiRepository = morningBriefAiRepository,
                         ) as T
                     }
                     modelClass.isAssignableFrom(TrendsViewModel::class.java) -> {
@@ -94,6 +131,8 @@ class AppContainer(context: Context) {
                             repository = baselineRepository,
                             preferencesRepository = preferencesRepository,
                             externalBridgeRepository = externalBridgeRepository,
+                            geminiApiKeyStore = geminiApiKeyStore,
+                            aiInsightsRepository = aiInsightsRepository,
                         ) as T
                     }
                     modelClass.isAssignableFrom(ImpactsViewModel::class.java) -> {
@@ -101,6 +140,8 @@ class AppContainer(context: Context) {
                             repository = baselineRepository,
                             externalBridgeRepository = externalBridgeRepository,
                             preferencesRepository = preferencesRepository,
+                            geminiApiKeyStore = geminiApiKeyStore,
+                            aiInsightsRepository = aiInsightsRepository,
                         ) as T
                     }
                     modelClass.isAssignableFrom(SettingsViewModel::class.java) -> {
@@ -110,6 +151,8 @@ class AppContainer(context: Context) {
                             healthConnectManager = healthConnectManager,
                             externalBridgeRepository = externalBridgeRepository,
                             backupRepository = baselineBackupRepository,
+                            geminiApiKeyStore = geminiApiKeyStore,
+                            morningBriefAiRepository = morningBriefAiRepository,
                         ) as T
                     }
                     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
