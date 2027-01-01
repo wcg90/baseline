@@ -286,6 +286,14 @@ class SettingsViewModel(
         }
     }
 
+    fun setGeminiModel(model: com.baseline.app.data.preferences.GeminiModelOption) {
+        viewModelScope.launch {
+            preferencesRepository.setGeminiModel(model)
+            geminiKeyError.value = null
+            geminiKeyMessage.value = "Switched model to ${model.label}. Tap Send Test Brief to preview."
+        }
+    }
+
     fun setMorningBriefWindow(startHour: Int, endHour: Int) {
         viewModelScope.launch {
             preferencesRepository.setMorningBriefWindow(startHour, endHour)

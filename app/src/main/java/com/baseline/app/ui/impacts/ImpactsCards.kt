@@ -69,6 +69,7 @@ import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
+import com.baseline.app.data.preferences.GeminiModelOption
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.HabitBpBucket
@@ -385,7 +386,7 @@ internal fun ImpactsPlaybookCard(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                         ) {
                             Text(
-                                text = "Gemini",
+                                text = GeminiModelOption.badgeLabel(playbook.model),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),

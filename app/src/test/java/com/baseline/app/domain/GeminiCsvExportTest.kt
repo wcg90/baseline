@@ -98,4 +98,26 @@ class GeminiCsvExportTest {
         assertTrue(rows[1][alcIdx] == "0.0")
         assertTrue(rows[2][alcIdx] == "2.0")
     }
+
+    @Test
+    fun csv_exportsSleepDurationsAndStagesInHours() {
+        val sleepDays = listOf(
+            DailyMetricSnapshot(
+                dateIso = "2026-12-20",
+                sleepMinutes = 450,
+                sleepRemMinutes = 90,
+                sleepDeepMinutes = 75,
+            ),
+        )
+        val csv = GeminiShareLauncher.buildCsvPrompt(sleepDays, GeminiExportRange.D30, ExternalCsvContext())
+        assertTrue(csv.contains("Express sleep durations and sleep debt in hours and minutes"))
+        val header = csv.lines().first { it.startsWith("date,") }.split(",")
+        val row = csv.lines().first { it.startsWith("2026-12-20,") }.split(",")
+        assertFalse(header.contains("sleep_min"))
+        assertFalse(header.contains("sleep_rem_min"))
+        assertFalse(header.contains("sleep_deep_min"))
+        assertTrue(row[header.indexOf("sleep_hours")] == "7.50")
+        assertTrue(row[header.indexOf("sleep_rem_hours")] == "1.50")
+        assertTrue(row[header.indexOf("sleep_deep_hours")] == "1.25")
+    }
 }

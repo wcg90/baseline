@@ -26,6 +26,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -36,6 +37,7 @@ object AiInsightsPromptBuilder {
         "You are Baseline, a concise and grounded personal wellness coach. " +
             "Never diagnose, prescribe, or invent numbers not present in the JSON. " +
             "Use plain text only (no markdown, no emojis). " +
+            "Always express sleep durations and sleep debt/surplus in hours and minutes (e.g., 6h 40m or 7.5h), never in raw minutes like 400 minutes. " +
             "Synthesize the user's statistical impact drivers into JSON with: " +
             "summary (1-2 concise sentences), " +
             "biggest_boosters (1-3 short plain-text bullets of positive drivers), " +
@@ -46,6 +48,7 @@ object AiInsightsPromptBuilder {
         "You are Baseline, a concise and grounded personal wellness analyst. " +
             "Never diagnose, prescribe, or invent numbers not present in the JSON. " +
             "Use the user's weight_unit and plain text only (no markdown, no emojis). " +
+            "Always express sleep durations and sleep debt/surplus in hours and minutes (e.g., 6h 40m or 7.5h), never in raw minutes like 400 minutes. " +
             "Summarize the selected time window (first half vs second half) as JSON with: " +
             "headline (short one-line takeaway, <= 70 characters), " +
             "summary (2-3 concise sentences covering recovery, sleep, weight, BP, and weekday/lifestyle patterns), and " +
@@ -55,6 +58,7 @@ object AiInsightsPromptBuilder {
         "You are Baseline, a concise and grounded personal wellness coach writing a Sunday Weekly Recap. " +
             "Never diagnose, prescribe, or invent numbers not present in the JSON. " +
             "Use the user's weight_unit and plain text only (no markdown, no emojis). " +
+            "Always express sleep durations and sleep debt/surplus in hours and minutes (e.g., 6h 40m or 7.5h), never in raw minutes like 400 minutes. " +
             "Compare this 7d week against the prior 7d week as JSON with: " +
             "headline (short one-line takeaway, <= 70 characters), " +
             "summary (1-2 concise sentences summarizing key week-over-week shifts), and " +
@@ -190,7 +194,7 @@ object AiInsightsPromptBuilder {
                         b.deltaRecovery?.let { put("delta_recovery_pct", roundTo(it, 1)) }
                         b.deltaHrv?.let { put("delta_hrv_ms", roundTo(it, 1)) }
                         b.deltaRhr?.let { put("delta_rhr_bpm", roundTo(it, 1)) }
-                        b.deltaSleepMinutes?.let { put("delta_sleep_min", it.roundToInt()) }
+                        b.deltaSleepMinutes?.let { put("delta_sleep", formatSignedDuration(it.roundToInt())) }
                         put("confidence", b.confidence.label)
                         b.pValue?.let { put("p_value", roundTo(it, 3)) }
                     },
@@ -290,10 +294,10 @@ object AiInsightsPromptBuilder {
             putHalfComparison(shifts, "rhr_bpm", firstHalf.mapNotNull { it.restingHrBpm }, secondHalf.mapNotNull { it.restingHrBpm }, 1)
             putHalfComparison(
                 shifts,
-                "sleep_min",
-                firstHalf.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.toDouble() },
-                secondHalf.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.toDouble() },
-                0,
+                "sleep_hours",
+                firstHalf.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.let { m -> m / 60.0 } },
+                secondHalf.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.let { m -> m / 60.0 } },
+                1,
             )
             putHalfComparison(shifts, "strain_score", firstHalf.mapNotNull { it.strainScore }, secondHalf.mapNotNull { it.strainScore }, 1)
             putHalfComparison(shifts, "steps", firstHalf.mapNotNull { it.steps?.toDouble() }, secondHalf.mapNotNull { it.steps?.toDouble() }, 0)
@@ -430,10 +434,10 @@ object AiInsightsPromptBuilder {
             putHalfComparison(wow, "rhr_bpm", prevWeek.mapNotNull { it.restingHrBpm }, thisWeek.mapNotNull { it.restingHrBpm }, 1)
             putHalfComparison(
                 wow,
-                "sleep_min",
-                prevWeek.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.toDouble() },
-                thisWeek.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.toDouble() },
-                0,
+                "sleep_hours",
+                prevWeek.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.let { m -> m / 60.0 } },
+                thisWeek.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.let { m -> m / 60.0 } },
+                1,
             )
             putHalfComparison(wow, "steps", prevWeek.mapNotNull { it.steps?.toDouble() }, thisWeek.mapNotNull { it.steps?.toDouble() }, 0)
             putHalfComparison(wow, "strain_score", prevWeek.mapNotNull { it.strainScore }, thisWeek.mapNotNull { it.strainScore }, 1)
@@ -441,7 +445,7 @@ object AiInsightsPromptBuilder {
 
             val sleepDebt = SleepDebtCalculator.compute(eligible, sleepTargetMinutes, zoneId)
             if (sleepDebt.validDaysCount > 0) {
-                put("sleep_debt_7d_min", sleepDebt.debtMinutes7d)
+                put("sleep_balance_7d", formatSleepBalance(sleepDebt.debtMinutes7d))
             }
             sleepDebt.consistencyScore?.let { put("sleep_consistency_7d_pct", it) }
 
@@ -598,6 +602,17 @@ object AiInsightsPromptBuilder {
             obj.put("second", if (decimals == 0) b.average().roundToLong() else roundTo(b.average(), decimals))
         }
         target.put(key, obj)
+    }
+
+    private fun formatSignedDuration(minutes: Int): String {
+        val sign = if (minutes >= 0) "+" else "-"
+        return "$sign${UnitConverter.formatDurationMinutes(abs(minutes))}"
+    }
+
+    private fun formatSleepBalance(debtMinutes: Int): String = when {
+        debtMinutes > 0 -> "${UnitConverter.formatDurationMinutes(debtMinutes)} debt"
+        debtMinutes < 0 -> "${UnitConverter.formatDurationMinutes(abs(debtMinutes))} surplus"
+        else -> "on target"
     }
 
     private fun roundTo(value: Double, decimals: Int): Double {

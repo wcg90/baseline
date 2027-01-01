@@ -80,6 +80,7 @@ import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.bridge.ExternalBridgeHealth
 import com.baseline.app.data.health.HealthConnectAvailability
 import com.baseline.app.data.health.MovementRhythmHelper
+import com.baseline.app.data.preferences.GeminiModelOption
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.AhaBloodPressureZone
 import com.baseline.app.domain.model.BloodPressureSummary
@@ -689,7 +690,7 @@ private fun MorningBriefInsightCard(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                 ) {
                     Text(
-                        text = "Gemini",
+                        text = GeminiModelOption.badgeLabel(insight.model),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),

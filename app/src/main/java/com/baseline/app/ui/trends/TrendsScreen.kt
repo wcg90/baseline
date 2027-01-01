@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.baseline.app.data.preferences.GeminiModelOption
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.AhaBloodPressureZone
 import com.baseline.app.domain.model.DailyMetricSnapshot
@@ -667,8 +668,8 @@ private fun SleepTrendChartCard(
                         buildList {
                             add(d.date.format(axisDateFmt))
                             add(UnitConverter.formatDurationMinutes(sleepMins))
-                            if ((d.sleepDeepMinutes ?: 0) > 0) add("D ${d.sleepDeepMinutes}m")
-                            if ((d.sleepRemMinutes ?: 0) > 0) add("R ${d.sleepRemMinutes}m")
+                            d.sleepDeepMinutes?.takeIf { it > 0 }?.let { add("D ${UnitConverter.formatDurationMinutes(it)}") }
+                            d.sleepRemMinutes?.takeIf { it > 0 }?.let { add("R ${UnitConverter.formatDurationMinutes(it)}") }
                             d.sleepEfficiencyPct?.let { add("Eff ${it.roundToInt()}%") }
                         }.joinToString(" · ")
                     }
@@ -1598,7 +1599,7 @@ private fun TrendsPeriodSummaryCard(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                         ) {
                             Text(
-                                text = "Gemini",
+                                text = GeminiModelOption.badgeLabel(summary.model),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),

@@ -78,6 +78,7 @@ class AppContainer(context: Context) {
             cacheDao = database.aiInsightCacheDao(),
             apiKeyStore = geminiApiKeyStore,
             externalBridgeRepository = externalBridgeRepository,
+            preferencesRepository = preferencesRepository,
             restClient = geminiRestClient,
         )
     }

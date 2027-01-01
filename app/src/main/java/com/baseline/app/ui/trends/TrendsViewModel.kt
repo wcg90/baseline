@@ -9,6 +9,7 @@ import com.baseline.app.data.ai.GeminiApiKeyStore
 import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
+import com.baseline.app.data.preferences.GeminiModelOption
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.DailyMetricSnapshot
@@ -211,6 +212,7 @@ data class TrendsUiState(
     val availableDayOfWeekMetrics: List<DayOfWeekMetric> = emptyList(),
     val dayOfWeekSummary: DayOfWeekRhythmSummary? = null,
     val hasGeminiApiKey: Boolean = false,
+    val selectedGeminiModel: GeminiModelOption = GeminiModelOption.FLASH_LITE_3_5,
     val periodSummary: TrendsPeriodInsight? = null,
     val isGeneratingSummary: Boolean = false,
     val summaryError: String? = null,
@@ -399,6 +401,7 @@ class TrendsViewModel(
             dayOfWeekMetric = effectiveDowMetric,
             availableDayOfWeekMetrics = availableDowMetrics,
             dayOfWeekSummary = dowSummary,
+            selectedGeminiModel = prefs.geminiModel,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -409,7 +412,7 @@ class TrendsViewModel(
     private val periodSummaryFlow = coreUiFlow
         .combine(controls) { core, ctrl ->
             val latest = core.days.lastOrNull()?.dateIso ?: return@combine null
-            "trends:${ctrl.range.name}:$latest"
+            "trends:${ctrl.range.name}:${core.selectedGeminiModel.name}:$latest"
         }
         .distinctUntilChanged()
         .flatMapLatest { key ->
@@ -455,7 +458,7 @@ class TrendsViewModel(
         if (isGeneratingSummary.value) return
         val current = coreUiFlow.value
         val latest = current.days.lastOrNull()?.dateIso ?: return
-        val cacheKey = "trends:${current.range.name}:$latest"
+        val cacheKey = "trends:${current.range.name}:${current.selectedGeminiModel.name}:$latest"
         val dowRecovery = DayOfWeekRhythmHelper.compute(
             DayOfWeekMetric.RECOVERY,
             current.days,

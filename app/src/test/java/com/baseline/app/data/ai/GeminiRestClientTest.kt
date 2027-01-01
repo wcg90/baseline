@@ -194,4 +194,28 @@ class GeminiRestClientTest {
             bodyJson.getJSONObject("response_format").getJSONObject("schema").getJSONArray("required").getString(0),
         )
     }
+
+    @Test
+    fun generateMorningInsight_respectsModelOverrideAndThinkingLevel() = runBlocking {
+        var capturedBody = ""
+        val client = GeminiRestClient { _, _, body ->
+            capturedBody = body
+            HttpResponse(
+                200,
+                """{"steps":[{"type":"model_output","content":[{"type":"text","text":"{\"headline\":\"Solid\",\"notable_trend\":\"Sleep averaged 7.5h.\",\"actionable_tip\":\"Stay steady.\"}"}]}]}""",
+            )
+        }
+        val result = client.generateMorningInsight(
+            apiKey = "test-key",
+            systemInstruction = "sys",
+            userInput = "in",
+            modelOverride = "gemini-4-neon",
+            thinkingLevel = "low",
+        )
+        assertNotNull(result)
+        assertEquals("gemini-4-neon", result!!.model)
+        val req = JSONObject(capturedBody)
+        assertEquals("gemini-4-neon", req.getString("model"))
+        assertEquals("low", req.getJSONObject("generation_config").getString("thinking_level"))
+    }
 }

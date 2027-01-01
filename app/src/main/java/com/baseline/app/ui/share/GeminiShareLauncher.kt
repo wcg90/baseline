@@ -75,7 +75,7 @@ object GeminiShareLauncher {
             GeminiPromptPreset.BP_REVIEW ->
                 "Review my blood pressure trends, AHA categories, variability across days, and potential correlations with sleep, alcohol, RHR/HRV, and activity$extraPhrase. Frame questions I can ask my clinician."
         }
-        sb.appendLine(instruction)
+        sb.appendLine("$instruction Express sleep durations and sleep debt in hours and minutes (e.g., 7h 30m), not raw minutes.")
 
         if (impactsSummaryLines.isNotEmpty()) {
             sb.appendLine()
@@ -97,14 +97,14 @@ object GeminiShareLauncher {
         val headerCols = buildList {
             addAll(
                 listOf(
-                    "date", "recovery_pct", "strain_pct", "hrv_ms", "rhr_bpm", "sleep_min",
+                    "date", "recovery_pct", "strain_pct", "hrv_ms", "rhr_bpm", "sleep_hours",
                     "steps", "active_kcal", "workout_min", "weight_$unitTag", "ewma_weight_$unitTag",
                     "body_fat_pct", "bp_sys", "bp_dia", "alcohol_drinks",
                 ),
             )
             if (includeSleepStages) {
-                add("sleep_rem_min")
-                add("sleep_deep_min")
+                add("sleep_rem_hours")
+                add("sleep_deep_hours")
             }
             if (includeSleepEff) add("sleep_eff_pct")
             if (includeSpo2) add("spo2_pct")
@@ -133,7 +133,7 @@ object GeminiShareLauncher {
                 add(d.strainScore.fmt(0))
                 add(d.hrvRmssdMs.fmt(1))
                 add(d.restingHrBpm.fmt(0))
-                add(d.sleepMinutes?.toString().orEmpty())
+                add(d.sleepMinutes?.let { it / 60.0 }.fmt(2))
                 add(d.steps?.toString().orEmpty())
                 add(d.activeCaloriesKcal.fmt(0))
                 add(d.workoutMinutes?.toString().orEmpty())
@@ -145,8 +145,8 @@ object GeminiShareLauncher {
                 add(AlcoholTrackingPolicy.effectiveAlcoholDrinks(d, effectiveAlcoholStart).fmt(1))
 
                 if (includeSleepStages) {
-                    add(d.sleepRemMinutes?.toString().orEmpty())
-                    add(d.sleepDeepMinutes?.toString().orEmpty())
+                    add(d.sleepRemMinutes?.let { it / 60.0 }.fmt(2))
+                    add(d.sleepDeepMinutes?.let { it / 60.0 }.fmt(2))
                 }
                 if (includeSleepEff) add(d.sleepEfficiencyPct.fmt(0))
                 if (includeSpo2) add(d.spo2Pct.fmt(1))

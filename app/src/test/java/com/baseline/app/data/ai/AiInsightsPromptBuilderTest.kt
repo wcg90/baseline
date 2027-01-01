@@ -15,6 +15,7 @@ import com.baseline.app.ui.trends.DayOfWeekRhythmHelper
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -46,7 +47,16 @@ class AiInsightsPromptBuilderTest {
             baselineLabel = "0 drinks",
             buckets = listOf(
                 ImpactBucket("alc_0", "0 drinks", 12, isBaseline = true, avgRecovery = 76.0),
-                ImpactBucket("alc_3_plus", "3+ drinks", 8, avgRecovery = 58.0, deltaRecovery = -18.0, confidence = ImpactConfidence.STRONG, pValue = 0.004),
+                ImpactBucket(
+                    "alc_3_plus",
+                    "3+ drinks",
+                    8,
+                    avgRecovery = 58.0,
+                    deltaRecovery = -18.0,
+                    deltaSleepMinutes = -75.0,
+                    confidence = ImpactConfidence.STRONG,
+                    pValue = 0.004,
+                ),
             ),
             pairedDaysCount = 20,
         )
@@ -65,6 +75,10 @@ class AiInsightsPromptBuilderTest {
         assertEquals(false, json.getBoolean("sober_days_only"))
         assertEquals(1, json.getJSONArray("top_findings").length())
         assertEquals(1, json.getJSONArray("core_impacts").length())
+        val comp = json.getJSONArray("core_impacts").getJSONObject(0)
+            .getJSONArray("comparisons").getJSONObject(0)
+        assertEquals("-1h 15m", comp.getString("delta_sleep"))
+        assertFalse(comp.has("delta_sleep_min"))
 
         val parsed = AiInsightsPromptBuilder.parseImpactsPlaybook(
             json = JSONObject()
@@ -126,9 +140,13 @@ class AiInsightsPromptBuilderTest {
             compareCorrelation = corr,
         )
         assertEquals("kg", json.getString("weight_unit"))
-        val recShift = json.getJSONObject("first_half_vs_second_half").getJSONObject("recovery_pct")
+        val shifts = json.getJSONObject("first_half_vs_second_half")
+        val recShift = shifts.getJSONObject("recovery_pct")
         assertEquals(64.0, recShift.getDouble("first"), 0.01)
         assertEquals(78.0, recShift.getDouble("second"), 0.01)
+        assertFalse(shifts.has("sleep_min"))
+        assertEquals(7.0, shifts.getJSONObject("sleep_hours").getDouble("first"), 0.01)
+        assertEquals(7.7, shifts.getJSONObject("sleep_hours").getDouble("second"), 0.01)
         assertEquals(-1.0, json.getJSONObject("weight").getDouble("delta"), 0.01)
         assertEquals("Next Day (+1d)", json.getJSONObject("compare_highlight").getString("lag"))
 
@@ -164,9 +182,15 @@ class AiInsightsPromptBuilderTest {
             zoneId = zone,
         )
         assertEquals("2026-W52", json.getString("week_key"))
-        val rec = json.getJSONObject("prior_week_vs_this_week").getJSONObject("recovery_pct")
+        val wow = json.getJSONObject("prior_week_vs_this_week")
+        val rec = wow.getJSONObject("recovery_pct")
         assertEquals(70.0, rec.getDouble("first"), 0.01)
         assertEquals(80.0, rec.getDouble("second"), 0.01)
+        assertFalse(wow.has("sleep_min"))
+        assertFalse(json.has("sleep_debt_7d_min"))
+        assertEquals(7.2, wow.getJSONObject("sleep_hours").getDouble("first"), 0.01)
+        assertEquals(7.8, wow.getJSONObject("sleep_hours").getDouble("second"), 0.01)
+        assertEquals("1h 45m surplus", json.getString("sleep_balance_7d"))
         assertTrue(json.getJSONObject("alcohol_7d").getInt("sober_days") >= 1)
 
         val parsed = AiInsightsPromptBuilder.parseWeeklyRecap(

@@ -70,6 +70,7 @@ import com.baseline.app.data.bridge.ExternalBridgeFreshness
 import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
+import com.baseline.app.data.preferences.GeminiModelOption
 import com.baseline.app.data.repository.BaselineRepository
 import com.baseline.app.domain.UnitConverter
 import com.baseline.app.domain.model.HabitBpBucket
@@ -134,6 +135,7 @@ data class ImpactsUiState(
     val effectiveAlcoholStartDate: LocalDate? = null,
     val latestDateIso: String? = null,
     val hasGeminiApiKey: Boolean = false,
+    val selectedGeminiModel: GeminiModelOption = GeminiModelOption.FLASH_LITE_3_5,
     val playbook: ImpactsPlaybookInsight? = null,
     val isGeneratingPlaybook: Boolean = false,
     val playbookError: String? = null,
@@ -175,6 +177,7 @@ private data class BridgeBundle(
     val regimenPermissionLost: Boolean,
     val sleepTargetMinutes: Int,
     val alcoholTrackingStartDateIso: String?,
+    val geminiModel: GeminiModelOption,
     val moods: List<com.baseline.app.domain.model.MoodDaySnapshot>,
     val habits: List<HabitInfo>,
     val habitLogs: List<com.baseline.app.domain.model.HabitLogDay>,
@@ -214,6 +217,7 @@ class ImpactsViewModel(
             regimenPermissionLost = prefs.regimenPermissionLost,
             sleepTargetMinutes = prefs.sleepTargetMinutes,
             alcoholTrackingStartDateIso = prefs.alcoholTrackingStartDateIso,
+            geminiModel = prefs.geminiModel,
             moods = moods,
             habits = habits,
             habitLogs = logs,
@@ -332,13 +336,14 @@ class ImpactsViewModel(
             hiddenActiveHabits = hiddenHabits,
             effectiveAlcoholStartDate = effectiveAlcoholStartDate,
             latestDateIso = days.lastOrNull()?.dateIso,
+            selectedGeminiModel = bridge.geminiModel,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ImpactsUiState())
 
     private val playbookFlow = coreUiFlow
         .combine(controls) { core, _ ->
             val latest = core.latestDateIso ?: return@combine null
-            "impacts:${core.window.name}:sober=${core.soberDaysOnly}:outcome=${core.habitOutcome.name}:$latest"
+            "impacts:${core.window.name}:sober=${core.soberDaysOnly}:outcome=${core.habitOutcome.name}:${core.selectedGeminiModel.name}:$latest"
         }
         .distinctUntilChanged()
         .flatMapLatest { key ->
@@ -389,7 +394,7 @@ class ImpactsViewModel(
         if (isGeneratingPlaybook.value) return
         val current = coreUiFlow.value
         val latest = current.latestDateIso ?: return
-        val cacheKey = "impacts:${current.window.name}:sober=${current.soberDaysOnly}:outcome=${current.habitOutcome.name}:$latest"
+        val cacheKey = "impacts:${current.window.name}:sober=${current.soberDaysOnly}:outcome=${current.habitOutcome.name}:${current.selectedGeminiModel.name}:$latest"
         val json = AiInsightsPromptBuilder.buildImpactsPlaybookJson(
             windowLabel = current.window.label,
             syncedDaysCount = current.syncedDaysCount,

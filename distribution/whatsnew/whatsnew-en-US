@@ -1,5 +1,3 @@
-- Optional AI Morning Brief & Sunday Weekly Recap via your own Gemini API key (encrypted on device, zero retention)
-- Optional on-demand AI Personal Playbook in Impacts and Period Summary in Trends
-- Trends Compare now supports Next Day (+1d) lag correlation
-- New Day-of-Week Rhythm card (Mon-Sun averages) in Trends
-- New multi-day Impacts cards: Back-to-Back Short Sleep, Back-to-Back High Strain, and Alcohol 48h Recovery Tail
+- Added Gemini model selector in Settings (3.5 Flash-Lite, Helium, 4 Neon, 4 Carbon) with model badges on AI cards
+- Send Test Brief now regenerates with your selected model
+- Formatted sleep durations, stages, debt/surplus, and bedtime/wake swings in hours and minutes across AI insights, manual Gemini CSV export, Sleep Details, and Trends

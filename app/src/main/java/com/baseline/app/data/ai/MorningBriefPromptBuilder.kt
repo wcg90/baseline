@@ -16,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -43,6 +44,7 @@ object MorningBriefPromptBuilder {
         "You are Baseline, a concise and grounded personal wellness coach. " +
             "Never diagnose, prescribe, or invent numbers not present in the provided JSON. " +
             "Use the user's preferred units from the JSON. " +
+            "Always express sleep durations, stages, and sleep debt or surplus in hours and minutes (e.g., 6h 40m or 7.5h), never in raw minutes like 400 minutes. " +
             "Respond strictly as JSON with three plain-text fields (no markdown, no emojis): " +
             "headline (short one-line morning takeaway, <= 70 characters), " +
             "notable_trend (1-2 concise sentences connecting today with 7d vs 14d trends and any present BP, alcohol, mood, or habit signals), and " +
@@ -90,7 +92,7 @@ object MorningBriefPromptBuilder {
     ): JSONObject {
         val obj = JSONObject()
         obj.put("date", context.referenceDate.toString())
-        obj.put("sleep_target_min", context.sleepTargetMinutes)
+        obj.put("sleep_target", UnitConverter.formatDurationMinutes(context.sleepTargetMinutes))
         if (today == null) return obj
 
         today.recoveryScore?.let { obj.put("recovery_pct", it.roundToInt()) }
@@ -98,7 +100,10 @@ object MorningBriefPromptBuilder {
         ScoringEngine.computeStrainTarget(today.recoveryScore)?.let {
             obj.put("strain_target", it.label)
         }
-        today.sleepMinutes?.takeIf { it > 0 }?.let { obj.put("sleep_min", it) }
+        today.sleepMinutes?.takeIf { it > 0 }?.let {
+            obj.put("sleep", UnitConverter.formatDurationMinutes(it))
+            obj.put("sleep_hours", roundTo(it / 60.0, 1))
+        }
 
         val deep = today.sleepDeepMinutes ?: 0
         val rem = today.sleepRemMinutes ?: 0
@@ -106,12 +111,12 @@ object MorningBriefPromptBuilder {
         val awake = today.sleepAwakeMinutes ?: 0
         if (deep > 0 || rem > 0 || light > 0 || awake > 0) {
             obj.put(
-                "sleep_stages_min",
+                "sleep_stages",
                 JSONObject().apply {
-                    put("deep", deep)
-                    put("rem", rem)
-                    put("light", light)
-                    put("awake", awake)
+                    put("deep", UnitConverter.formatDurationMinutes(deep))
+                    put("rem", UnitConverter.formatDurationMinutes(rem))
+                    put("light", UnitConverter.formatDurationMinutes(light))
+                    put("awake", UnitConverter.formatDurationMinutes(awake))
                 },
             )
         }
@@ -156,11 +161,12 @@ object MorningBriefPromptBuilder {
         putAvgPairDouble(obj, "recovery_pct", window7.mapNotNull { it.recoveryScore }, window14.mapNotNull { it.recoveryScore }, 1)
         putAvgPairDouble(obj, "hrv_ms", window7.mapNotNull { it.hrvRmssdMs }, window14.mapNotNull { it.hrvRmssdMs }, 1)
         putAvgPairDouble(obj, "rhr_bpm", window7.mapNotNull { it.restingHrBpm }, window14.mapNotNull { it.restingHrBpm }, 1)
-        putAvgPairInt(
+        putAvgPairDouble(
             obj,
-            "sleep_min",
-            window7.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.toDouble() },
-            window14.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.toDouble() },
+            "sleep_hours",
+            window7.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.let { m -> m / 60.0 } },
+            window14.mapNotNull { it.sleepMinutes?.takeIf { m -> m > 0 }?.let { m -> m / 60.0 } },
+            1,
         )
         putAvgPairLong(
             obj,
@@ -189,7 +195,7 @@ object MorningBriefPromptBuilder {
             zoneId = context.zoneId,
         )
         if (sleepDebt.validDaysCount > 0) {
-            obj.put("sleep_debt_7d_min", sleepDebt.debtMinutes7d)
+            obj.put("sleep_balance_7d", formatSleepBalance(sleepDebt.debtMinutes7d))
         }
         sleepDebt.consistencyScore?.let { obj.put("sleep_consistency_7d_pct", it) }
 
@@ -510,6 +516,12 @@ object MorningBriefPromptBuilder {
         } else {
             target.put(key, roundTo(finite.average(), decimals))
         }
+    }
+
+    private fun formatSleepBalance(debtMinutes: Int): String = when {
+        debtMinutes > 0 -> "${UnitConverter.formatDurationMinutes(debtMinutes)} debt"
+        debtMinutes < 0 -> "${UnitConverter.formatDurationMinutes(abs(debtMinutes))} surplus"
+        else -> "on target"
     }
 
     private fun roundTo(value: Double, decimals: Int): Double {

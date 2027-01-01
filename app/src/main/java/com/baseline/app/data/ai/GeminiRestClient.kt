@@ -41,15 +41,17 @@ class GeminiRestClient(
         systemInstruction: String,
         userInput: String,
         schema: JSONObject,
+        modelOverride: String = model,
+        thinkingLevel: String = DEFAULT_THINKING_LEVEL,
     ): JSONObject = JSONObject().apply {
-        put("model", model)
+        put("model", modelOverride)
         put("system_instruction", systemInstruction)
         put("input", userInput)
         put("store", false)
         put(
             "generation_config",
             JSONObject().apply {
-                put("thinking_level", "minimal")
+                put("thinking_level", thinkingLevel)
             },
         )
         put(
@@ -65,10 +67,14 @@ class GeminiRestClient(
     fun buildRequestJson(
         systemInstruction: String,
         userInput: String,
+        modelOverride: String = model,
+        thinkingLevel: String = DEFAULT_THINKING_LEVEL,
     ): JSONObject = buildRequestJsonWithSchema(
         systemInstruction = systemInstruction,
         userInput = userInput,
         schema = MORNING_BRIEF_SCHEMA,
+        modelOverride = modelOverride,
+        thinkingLevel = thinkingLevel,
     )
 
     fun extractOutputJson(rawResponse: String): JSONObject? = runCatching {
@@ -135,11 +141,19 @@ class GeminiRestClient(
         systemInstruction: String,
         userInput: String,
         schema: JSONObject,
+        modelOverride: String = model,
+        thinkingLevel: String = DEFAULT_THINKING_LEVEL,
     ): JSONObject? {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isEmpty()) return null
         val headers = buildRequestHeaders(trimmedKey)
-        val body = buildRequestJsonWithSchema(systemInstruction, userInput, schema).toString()
+        val body = buildRequestJsonWithSchema(
+            systemInstruction = systemInstruction,
+            userInput = userInput,
+            schema = schema,
+            modelOverride = modelOverride,
+            thinkingLevel = thinkingLevel,
+        ).toString()
         val response = runCatching { transport(endpointUrl, headers, body) }.getOrNull()
             ?: return null
         if (response.statusCode !in 200..299) return null
@@ -150,12 +164,16 @@ class GeminiRestClient(
         apiKey: String,
         systemInstruction: String,
         userInput: String,
+        modelOverride: String = model,
+        thinkingLevel: String = DEFAULT_THINKING_LEVEL,
     ): GeneratedMorningInsight? {
         val payload = generateStructuredJson(
             apiKey = apiKey,
             systemInstruction = systemInstruction,
             userInput = userInput,
             schema = MORNING_BRIEF_SCHEMA,
+            modelOverride = modelOverride,
+            thinkingLevel = thinkingLevel,
         ) ?: return null
         val headline = payload.optString("headline", "").trim()
         val notableTrend = payload.optString("notable_trend", "").trim()
@@ -167,7 +185,7 @@ class GeminiRestClient(
             headline = headline,
             notableTrend = notableTrend,
             actionableTip = actionableTip,
-            model = model,
+            model = modelOverride,
         )
     }
 
@@ -184,9 +202,10 @@ class GeminiRestClient(
     companion object {
         const val DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1/interactions"
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+        const val DEFAULT_THINKING_LEVEL = "minimal"
         const val API_REVISION = "2026-05-20"
         const val CONNECT_TIMEOUT_MS = 10_000
-        const val READ_TIMEOUT_MS = 20_000
+        const val READ_TIMEOUT_MS = 30_000
 
         private val MORNING_BRIEF_SCHEMA: JSONObject
             get() = JSONObject().apply {

@@ -82,6 +82,9 @@ class BaselinePreferencesRepository(private val context: Context) {
             alcoholTrackingStartDateIso = prefs[KEY_ALCOHOL_TRACKING_START_DATE_ISO]
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() },
+            geminiModel = prefs[KEY_GEMINI_MODEL]?.let { raw ->
+                runCatching { GeminiModelOption.valueOf(raw) }.getOrNull()
+            } ?: GeminiModelOption.FLASH_LITE_3_5,
         )
     }
 
@@ -290,6 +293,12 @@ class BaselinePreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setGeminiModel(model: GeminiModelOption) {
+        context.baselineDataStore.edit { prefs ->
+            prefs[KEY_GEMINI_MODEL] = model.name
+        }
+    }
+
     private fun extUriKey(source: ExternalSource) =
         stringPreferencesKey("${source.name.lowercase()}_backup_uri")
 
@@ -323,6 +332,7 @@ class BaselinePreferencesRepository(private val context: Context) {
         private val KEY_AUTO_BACKUP_LAST_EXPORT_MS = longPreferencesKey("auto_backup_last_export_ms")
         private val KEY_AUTO_BACKUP_PERMISSION_LOST = booleanPreferencesKey("auto_backup_permission_lost")
         private val KEY_ALCOHOL_TRACKING_START_DATE_ISO = stringPreferencesKey("alcohol_tracking_start_date_iso")
+        private val KEY_GEMINI_MODEL = stringPreferencesKey("gemini_model")
 
         private fun priorityKey(category: MetricSourceCategory) =
             stringPreferencesKey("source_priority_${category.name.lowercase()}")

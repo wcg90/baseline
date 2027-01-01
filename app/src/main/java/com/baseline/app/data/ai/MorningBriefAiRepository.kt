@@ -45,20 +45,24 @@ class MorningBriefAiRepository(
         allDays: List<DailyMetricSnapshot>? = null,
         prefs: BaselinePreferences? = null,
         zoneId: ZoneId = ZoneId.systemDefault(),
+        forceRefresh: Boolean = false,
     ): MorningBriefInsight? {
-        insightDao.getByDate(dateIso)?.toDomain()?.let { return it }
+        if (!forceRefresh) {
+            insightDao.getByDate(dateIso)?.toDomain()?.let { return it }
+        }
 
         return generationMutex.withLock {
-            insightDao.getByDate(dateIso)?.toDomain()?.let { return@withLock it }
+            val existingCached = insightDao.getByDate(dateIso)?.toDomain()
+            if (!forceRefresh && existingCached != null) return@withLock existingCached
 
-            val apiKey = apiKeyStore.readKey() ?: return@withLock null
-            if (!isOnline()) return@withLock null
+            val apiKey = apiKeyStore.readKey() ?: return@withLock existingCached
+            if (!isOnline()) return@withLock existingCached
 
             val referenceDate = runCatching { LocalDate.parse(dateIso) }.getOrNull()
-                ?: return@withLock null
+                ?: return@withLock existingCached
             val effectivePrefs = prefs ?: preferencesRepository.preferencesFlow.first()
             val effectiveDays = allDays ?: baselineRepository.getAllDays()
-            if (effectiveDays.none { it.date == referenceDate }) return@withLock null
+            if (effectiveDays.none { it.date == referenceDate }) return@withLock existingCached
 
             val valenceLinked = effectivePrefs.isLinked(ExternalSource.VALENCE)
             val regimenLinked = effectivePrefs.isLinked(ExternalSource.REGIMEN)
@@ -93,12 +97,15 @@ class MorningBriefAiRepository(
             )
             val summaryJson = MorningBriefPromptBuilder.buildSummaryJson(promptContext)
             val userInput = MorningBriefPromptBuilder.buildUserInput(summaryJson)
+            val selectedModel = effectivePrefs.geminiModel
 
             val generated = restClient.generateMorningInsight(
                 apiKey = apiKey,
                 systemInstruction = MorningBriefPromptBuilder.SYSTEM_INSTRUCTION,
                 userInput = userInput,
-            ) ?: return@withLock null
+                modelOverride = selectedModel.modelId,
+                thinkingLevel = selectedModel.thinkingLevel,
+            ) ?: return@withLock existingCached
 
             val entity = MorningBriefInsightEntity(
                 dateIso = dateIso,

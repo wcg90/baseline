@@ -7,12 +7,14 @@ import com.baseline.app.data.bridge.ExternalBridgeRepository
 import com.baseline.app.data.local.AiInsightCacheDao
 import com.baseline.app.data.local.AiInsightCacheEntity
 import com.baseline.app.data.preferences.BaselinePreferences
+import com.baseline.app.data.preferences.BaselinePreferencesRepository
 import com.baseline.app.data.preferences.ExternalSource
 import com.baseline.app.domain.model.DailyMetricSnapshot
 import com.baseline.app.domain.model.ImpactsPlaybookInsight
 import com.baseline.app.domain.model.TrendsPeriodInsight
 import com.baseline.app.domain.model.WeeklyRecapInsight
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,6 +36,7 @@ class AiInsightsRepository(
     private val cacheDao: AiInsightCacheDao,
     private val apiKeyStore: GeminiApiKeyStore,
     private val externalBridgeRepository: ExternalBridgeRepository,
+    private val preferencesRepository: BaselinePreferencesRepository,
     private val restClient: GeminiRestClient = GeminiRestClient(),
     private val isOnline: () -> Boolean = { hasValidatedInternet(context.applicationContext) },
 ) {
@@ -65,17 +68,20 @@ class AiInsightsRepository(
             return AiGenerationResult.Error("No internet connection. Try again when online.")
         }
 
+        val selectedModel = preferencesRepository.preferencesFlow.first().geminiModel
         val responseJson = restClient.generateStructuredJson(
             apiKey = apiKey,
             systemInstruction = AiInsightsPromptBuilder.IMPACTS_SYSTEM_INSTRUCTION,
             userInput = "Synthesize my Baseline impacts playbook from this JSON:\n$summaryJson",
             schema = AiInsightsPromptBuilder.impactsResponseSchema(),
+            modelOverride = selectedModel.modelId,
+            thinkingLevel = selectedModel.thinkingLevel,
         ) ?: return AiGenerationResult.Error("Could not generate summary right now.")
 
         val nowMs = System.currentTimeMillis()
         val parsed = AiInsightsPromptBuilder.parseImpactsPlaybook(
             json = responseJson,
-            model = restClient.model,
+            model = selectedModel.modelId,
             generatedAtEpochMs = nowMs,
         ) ?: return AiGenerationResult.Error("Received an incomplete response.")
 
@@ -84,7 +90,7 @@ class AiInsightsRepository(
                 cacheKey = cacheKey,
                 kind = KIND_IMPACTS,
                 payloadJson = responseJson.toString(),
-                model = restClient.model,
+                model = selectedModel.modelId,
                 generatedAtEpochMs = nowMs,
             ),
         )
@@ -107,17 +113,20 @@ class AiInsightsRepository(
             return AiGenerationResult.Error("No internet connection. Try again when online.")
         }
 
+        val selectedModel = preferencesRepository.preferencesFlow.first().geminiModel
         val responseJson = restClient.generateStructuredJson(
             apiKey = apiKey,
             systemInstruction = AiInsightsPromptBuilder.TRENDS_SYSTEM_INSTRUCTION,
             userInput = "Summarize this Baseline trend window (first half vs second half):\n$summaryJson",
             schema = AiInsightsPromptBuilder.trendsResponseSchema(),
+            modelOverride = selectedModel.modelId,
+            thinkingLevel = selectedModel.thinkingLevel,
         ) ?: return AiGenerationResult.Error("Could not generate period summary right now.")
 
         val nowMs = System.currentTimeMillis()
         val parsed = AiInsightsPromptBuilder.parseTrendsSummary(
             json = responseJson,
-            model = restClient.model,
+            model = selectedModel.modelId,
             generatedAtEpochMs = nowMs,
         ) ?: return AiGenerationResult.Error("Received an incomplete response.")
 
@@ -126,7 +135,7 @@ class AiInsightsRepository(
                 cacheKey = cacheKey,
                 kind = KIND_TRENDS,
                 payloadJson = responseJson.toString(),
-                model = restClient.model,
+                model = selectedModel.modelId,
                 generatedAtEpochMs = nowMs,
             ),
         )
@@ -181,18 +190,21 @@ class AiInsightsRepository(
                 habitLogs = habitLogs,
             )
 
+            val selectedModel = prefs.geminiModel
             val responseJson = restClient.generateStructuredJson(
                 apiKey = apiKey,
                 systemInstruction = AiInsightsPromptBuilder.WEEKLY_RECAP_SYSTEM_INSTRUCTION,
                 userInput = "Write my Baseline Sunday Weekly Recap from this JSON:\n$summaryJson",
                 schema = AiInsightsPromptBuilder.weeklyRecapResponseSchema(),
+                modelOverride = selectedModel.modelId,
+                thinkingLevel = selectedModel.thinkingLevel,
             ) ?: return@withLock null
 
             val nowMs = System.currentTimeMillis()
             val parsed = AiInsightsPromptBuilder.parseWeeklyRecap(
                 weekKey = weekKey,
                 json = responseJson,
-                model = restClient.model,
+                model = selectedModel.modelId,
                 generatedAtEpochMs = nowMs,
             ) ?: return@withLock null
 
@@ -201,7 +213,7 @@ class AiInsightsRepository(
                     cacheKey = cacheKey,
                     kind = KIND_WEEKLY,
                     payloadJson = responseJson.toString(),
-                    model = restClient.model,
+                    model = selectedModel.modelId,
                     generatedAtEpochMs = nowMs,
                 ),
             )

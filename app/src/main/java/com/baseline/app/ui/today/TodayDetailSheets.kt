@@ -644,12 +644,12 @@ private fun SleepDetailContent(
         ) {
             CompactStatTile(
                 label = "Bedtime Swing",
-                value = summary.bedtimeStdDevMinutes?.let { "±${it.roundToInt()}m" } ?: "—",
+                value = summary.bedtimeStdDevMinutes?.let { "±${UnitConverter.formatDurationMinutes(it.roundToInt())}" } ?: "—",
                 modifier = Modifier.weight(1f),
             )
             CompactStatTile(
                 label = "Wake Swing",
-                value = summary.wakeTimeStdDevMinutes?.let { "±${it.roundToInt()}m" } ?: "—",
+                value = summary.wakeTimeStdDevMinutes?.let { "±${UnitConverter.formatDurationMinutes(it.roundToInt())}" } ?: "—",
                 modifier = Modifier.weight(1f),
             )
         }

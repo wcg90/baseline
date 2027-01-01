@@ -104,6 +104,7 @@ object MorningBriefEvaluator {
                     allDays = allDays,
                     prefs = prefs,
                     zoneId = zoneId,
+                    forceRefresh = true,
                 )
             }.getOrNull()
             MorningBriefPolicy.buildBriefContent(

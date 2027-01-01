@@ -86,6 +86,7 @@ import com.baseline.app.data.health.HealthConnectManager
 import com.baseline.app.data.health.MovementRhythmHelper
 import com.baseline.app.data.preferences.BaselinePreferences
 import com.baseline.app.data.preferences.ExternalSource
+import com.baseline.app.data.preferences.GeminiModelOption
 import com.baseline.app.data.preferences.KnownHealthSources
 import com.baseline.app.data.preferences.MetricSourceCategory
 import com.baseline.app.domain.UnitConverter
@@ -565,10 +566,12 @@ fun SettingsScreen(
         item {
             GeminiApiKeySettingsCard(
                 hasKey = state.hasGeminiApiKey,
+                selectedModel = state.preferences.geminiModel,
                 message = state.geminiKeyMessage,
                 error = state.geminiKeyError,
                 onSave = viewModel::saveGeminiApiKey,
                 onClear = viewModel::clearGeminiApiKey,
+                onSelectModel = viewModel::setGeminiModel,
             )
         }
 
@@ -1306,13 +1309,16 @@ private fun StepperRow(
 @Composable
 private fun GeminiApiKeySettingsCard(
     hasKey: Boolean,
+    selectedModel: GeminiModelOption,
     message: String?,
     error: String?,
     onSave: (String) -> Unit,
     onClear: () -> Unit,
+    onSelectModel: (GeminiModelOption) -> Unit,
 ) {
     var keyDraft by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
+    var showModelDialog by remember { mutableStateOf(false) }
 
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -1440,7 +1446,75 @@ private fun GeminiApiKeySettingsCard(
                     Text("Clear")
                 }
             }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showModelDialog = true }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Gemini Model", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "${selectedModel.label} · ${selectedModel.subtitle}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.ChevronRight,
+                    contentDescription = "Choose Gemini model",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+    }
+
+    if (showModelDialog) {
+        AlertDialog(
+            onDismissRequest = { showModelDialog = false },
+            title = { Text("Gemini Model") },
+            text = {
+                Column {
+                    GeminiModelOption.entries.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectModel(option)
+                                    showModelDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = option == selectedModel,
+                                onClick = {
+                                    onSelectModel(option)
+                                    showModelDialog = false
+                                },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = option.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showModelDialog = false }) { Text("Close") }
+            },
+        )
     }
 }
 
