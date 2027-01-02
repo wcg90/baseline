@@ -1,4 +1,1 @@
-- Added automatic Workday Calendar sync (reads local calendars with customizable work and PTO/time-off keywords)
-- Added 1-tap Workday / Day Off override on Today and persisted workday history in backups
-- Added After a Workday, Night Before Work, and Workday -> Mood impact cards plus Workdays / Days off confounder filters
-- Included workday context in Morning Briefs, AI Insights, and Gemini CSV exports
+- Updated the Health Connect permissions rationale screen to list Blood Oxygen (SpO2) and Respiratory Rate and clarify optional local Calendar workday sync and bring-your-own-key Gemini AI disclosures.

@@ -38,7 +38,7 @@ class PermissionsRationaleActivity : ComponentActivity() {
                             style = MaterialTheme.typography.headlineSmall,
                         )
                         Text(
-                            text = "Baseline is an offline-first recovery and health synthesis dashboard. There are no accounts, cloud servers, or analytics SDKs.",
+                            text = "Baseline is a local-first recovery and health synthesis dashboard with no developer accounts, ads, analytics SDKs, or developer servers.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
@@ -51,9 +51,10 @@ class PermissionsRationaleActivity : ComponentActivity() {
                         Text("• Steps, Active Calories Burned & Exercise Sessions", style = MaterialTheme.typography.bodySmall)
                         Text("• Weight, Body Fat %, and Lean Body Mass", style = MaterialTheme.typography.bodySmall)
                         Text("• Blood Pressure readings (AM/PM and AHA zones)", style = MaterialTheme.typography.bodySmall)
+                        Text("• Blood Oxygen Saturation (SpO2) & Respiratory Rate", style = MaterialTheme.typography.bodySmall)
                         Text("• Nutrition (calories & alcohol records) for impact correlations", style = MaterialTheme.typography.bodySmall)
                         Text(
-                            text = "Your data never leaves your phone unless you explicitly tap Analyze in Gemini to share a CSV prompt.",
+                            text = "Optional local Calendar workday sync stays strictly on-device. Your data only leaves your device if you explicitly export or share a report/backup, or enable optional Gemini AI insights with your own API key (sent directly to Google's Gemini API over HTTPS).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
