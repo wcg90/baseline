@@ -45,16 +45,16 @@ internal fun DashboardBands(
     // Wrapped in a single Column with at most 8 direct children (<= 10 cap).
     // Note: Parent root Column has only 2 direct children (Header + this content).
     Column(modifier = GlanceModifier.fillMaxSize()) {
-        // Band 1: Hero Row (Recovery + Strain)
+        // Band 1: Hero Row (Recovery + Strain) — wrap natural height so 4-line cards never clip.
         Row(
-            modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+            modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.Vertical.CenterVertically,
         ) {
-            Box(modifier = GlanceModifier.defaultWeight().fillMaxHeight().padding(end = 3.dp)) {
-                DashboardRecoveryCard(snapshot, statusLabel, accentColor, GlanceModifier.fillMaxSize())
+            Box(modifier = GlanceModifier.defaultWeight().padding(end = 3.dp)) {
+                DashboardRecoveryCard(snapshot, statusLabel, accentColor, GlanceModifier.fillMaxWidth())
             }
-            Box(modifier = GlanceModifier.defaultWeight().fillMaxHeight().padding(start = 3.dp)) {
-                DashboardStrainCard(snapshot, GlanceModifier.fillMaxSize())
+            Box(modifier = GlanceModifier.defaultWeight().padding(start = 3.dp)) {
+                DashboardStrainCard(snapshot, GlanceModifier.fillMaxWidth())
             }
         }
 
@@ -152,7 +152,7 @@ internal fun DashboardRecoveryCard(
     val valueText = if (snapshot.hasRecovery) "${snapshot.recoveryPct}%" else "—"
     val progress = if (snapshot.hasRecovery) (snapshot.recoveryPct / 100f).coerceIn(0f, 1f) else 0f
     Column(
-        modifier = modifier.dashboardCardChrome(),
+        modifier = modifier.dashboardCardChrome(verticalPadding = 6.dp),
         verticalAlignment = Alignment.Vertical.CenterVertically,
     ) {
         Row(
@@ -182,10 +182,10 @@ internal fun DashboardRecoveryCard(
         Text(
             text = valueText,
             maxLines = 1,
-            modifier = GlanceModifier.padding(top = 2.dp, bottom = 3.dp),
+            modifier = GlanceModifier.padding(top = 1.dp, bottom = 2.dp),
             style = TextStyle(
                 color = accentColor,
-                fontSize = 24.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
             ),
         )
@@ -198,13 +198,20 @@ internal fun DashboardRecoveryCard(
         Text(
             text = "HRV ${snapshot.hrvDisplay} · RHR ${snapshot.rhrDisplay}",
             maxLines = 1,
-            modifier = GlanceModifier.padding(top = 3.dp),
+            modifier = GlanceModifier.padding(top = 2.dp),
             style = TextStyle(
                 color = GlanceTheme.colors.onSurfaceVariant,
                 fontSize = 9.sp,
             ),
         )
     }
+}
+
+private fun strainIntensityLabel(strainScore: Int): String = when {
+    strainScore < 30 -> "Light"
+    strainScore < 60 -> "Moderate"
+    strainScore < 80 -> "High"
+    else -> "Peak"
 }
 
 @Composable
@@ -216,7 +223,7 @@ private fun DashboardStrainCard(
     val valueColor = if (snapshot.hasStrain) strainColor else GlanceTheme.colors.onSurfaceVariant
     val progress = if (snapshot.hasStrain) (snapshot.strainScore / 100f).coerceIn(0f, 1f) else 0f
     Column(
-        modifier = modifier.dashboardCardChrome(),
+        modifier = modifier.dashboardCardChrome(verticalPadding = 6.dp),
         verticalAlignment = Alignment.Vertical.CenterVertically,
     ) {
         Row(
@@ -233,9 +240,9 @@ private fun DashboardStrainCard(
                 ),
             )
             Spacer(modifier = GlanceModifier.defaultWeight())
-            if (snapshot.strainTargetShort.isNotBlank()) {
+            if (snapshot.hasStrain) {
                 StatusPill(
-                    label = snapshot.strainTargetShort,
+                    label = strainIntensityLabel(snapshot.strainScore),
                     accentColor = strainColor,
                     compact = false,
                 )
@@ -244,10 +251,10 @@ private fun DashboardStrainCard(
         Text(
             text = snapshot.strainDisplay,
             maxLines = 1,
-            modifier = GlanceModifier.padding(top = 2.dp, bottom = 3.dp),
+            modifier = GlanceModifier.padding(top = 1.dp, bottom = 2.dp),
             style = TextStyle(
                 color = valueColor,
-                fontSize = 24.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
             ),
         )
@@ -257,17 +264,10 @@ private fun DashboardStrainCard(
             color = strainColor,
             backgroundColor = GlanceTheme.colors.widgetBackground,
         )
-        val footer = buildString {
-            append(snapshot.activeCaloriesDisplay)
-            if (snapshot.strainTargetDisplay.isNotBlank()) {
-                append(" · ")
-                append(snapshot.strainTargetDisplay)
-            }
-        }
         Text(
-            text = footer,
+            text = snapshot.strainTargetDisplay.ifBlank { snapshot.activeCaloriesDisplay },
             maxLines = 1,
-            modifier = GlanceModifier.padding(top = 3.dp),
+            modifier = GlanceModifier.padding(top = 2.dp),
             style = TextStyle(
                 color = GlanceTheme.colors.onSurfaceVariant,
                 fontSize = 9.sp,
@@ -364,16 +364,32 @@ internal fun DashboardActivityCard(
                 ),
             )
         }
-        Text(
-            text = snapshot.stepsDisplay,
-            maxLines = 1,
+        Row(
             modifier = GlanceModifier.padding(top = 2.dp),
-            style = TextStyle(
-                color = GlanceTheme.colors.onSurface,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-            ),
-        )
+            verticalAlignment = Alignment.Vertical.Bottom,
+        ) {
+            Text(
+                text = snapshot.stepsDisplay,
+                maxLines = 1,
+                style = TextStyle(
+                    color = GlanceTheme.colors.onSurface,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+            if (snapshot.stepsDisplay != "—" && !snapshot.stepsDisplay.endsWith("steps")) {
+                Text(
+                    text = "steps",
+                    maxLines = 1,
+                    modifier = GlanceModifier.padding(start = 3.dp, bottom = 2.dp),
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                )
+            }
+        }
         val activitySubtitle = if (snapshot.activeHoursDisplay.isNotBlank()) {
             "${snapshot.activeHoursDisplay} · ${snapshot.workoutSummaryDisplay}"
         } else {
@@ -640,11 +656,16 @@ private fun SleepArchitectureCard(snapshot: BaselineWidgetSnapshot) {
                 modifier = GlanceModifier.fillMaxWidth().height(9.dp).cornerRadius(5.dp),
             )
         }
-        val detailLine = if (stageBitmap != null) {
+        val hasStages = (snapshot.sleepDeepMinutes + snapshot.sleepRemMinutes +
+            snapshot.sleepLightMinutes + snapshot.sleepAwakeMinutes) > 0
+        val detailLine = if (hasStages) {
             buildList {
                 add("Deep ${UnitConverter.formatDurationMinutes(snapshot.sleepDeepMinutes)}")
                 add("REM ${UnitConverter.formatDurationMinutes(snapshot.sleepRemMinutes)}")
                 add("Light ${UnitConverter.formatDurationMinutes(snapshot.sleepLightMinutes)}")
+                if (snapshot.sleepAwakeMinutes > 0) {
+                    add("Awake ${UnitConverter.formatDurationMinutes(snapshot.sleepAwakeMinutes)}")
+                }
                 add("7d ${snapshot.sleepAvg7dDisplay}")
             }.joinToString(" · ")
         } else {
@@ -652,7 +673,7 @@ private fun SleepArchitectureCard(snapshot: BaselineWidgetSnapshot) {
         }
         Text(
             text = detailLine,
-            maxLines = 1,
+            maxLines = 2,
             modifier = GlanceModifier.padding(top = 4.dp),
             style = TextStyle(
                 color = GlanceTheme.colors.onSurfaceVariant,

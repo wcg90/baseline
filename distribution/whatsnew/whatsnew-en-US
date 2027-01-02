@@ -1,1 +1,5 @@
-- Updated the Health Connect permissions rationale screen to list Blood Oxygen (SpO2) and Respiratory Rate and clarify optional local Calendar workday sync and bring-your-own-key Gemini AI disclosures.
+Widget polish:
+- Fixed clipped subtitle text on the top Recovery and Strain cards.
+- Added the "steps" unit label to the Activity card.
+- Replaced the duplicate Strain target pill with an intensity badge (Light/Moderate/High/Peak).
+- Added the Awake duration label to Sleep Architecture.
